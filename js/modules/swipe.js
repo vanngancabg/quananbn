@@ -49,7 +49,7 @@ export function renderSwipeDeck(container, places, handlers) {
           <div class="swipe-card" id="active-swipe-card">
             <div class="swipe-stamp like" id="stamp-like">CHỐT!</div>
             <div class="swipe-stamp nope" id="stamp-nope">BỎ QUA</div>
-            <div class="place-media" style="height:235px;flex-shrink:0">
+            <div class="place-media" style="height:196px;flex-shrink:0">
               <img src="${current.image}" alt="${current.name}">
               <div class="place-media-top">
                 <span class="media-pill ${open ? 'open' : 'closed'}">${open ? 'Đang mở' : 'Ngoài giờ'}</span>

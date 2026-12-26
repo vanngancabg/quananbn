@@ -795,8 +795,8 @@ function renderPickView() {
       <div class="surface-card wheel-wrap">
         <div>
           <h3 style="font-size:19px;font-weight:800">Vòng quay may mắn</h3>
-          <p style="font-size:13.5px;color:var(--ink-secondary);margin-top:2px">
-            Chỉ quay trong <strong class="tabular">${Math.min(results.length, 8)}</strong> quán hợp bộ lọc · ${isVipActive() ? 'VIP không giới hạn lượt đổi' : `Còn <strong class="tabular">${left}</strong>/${maxRerolls} lượt quay đổi gió`}
+          <p style="font-size:13.5px;color:var(--ink-secondary);margin-top:2px" id="wheel-sub-info">
+            Chỉ quay trong <strong class="tabular">${Math.min(results.length, 8)}</strong> quán hợp bộ lọc · ${isVipActive() ? 'VIP không giới hạn lượt đổi' : `Còn <strong class="tabular" id="wheel-left-count">${left}</strong>/${maxRerolls} lượt quay đổi gió`}
           </p>
         </div>
         <div class="wheel-stage">
@@ -824,7 +824,11 @@ function renderPickView() {
         showToast('Hết lượt quay đổi rồi — chốt quán này hoặc mở VIP để quay không giới hạn!', 'warn');
         return;
       }
-      if (ui.wheelResult && !isVipActive()) ui.wheelRerollsUsed += 1;
+      if (ui.wheelResult && !isVipActive()) {
+        ui.wheelRerollsUsed += 1;
+        const leftEl = stage.querySelector('#wheel-left-count');
+        if (leftEl) leftEl.textContent = String(Math.max(0, maxRerolls - ui.wheelRerollsUsed));
+      }
       ui.wheelInstance.spin();
     });
   } else if (ui.pickMode === 'swipe') {
@@ -941,7 +945,7 @@ function renderSubmitView() {
       </span>
     </div>
 
-    <div class="surface-card" style="max-width:720px">
+    <div class="surface-card" style="max-width:740px;margin:0 auto">
       ${s.currentRole === 'guest' ? `
         <div class="preview-note">
           <span>Bạn đang ở chế độ <strong>Khách</strong>. Hãy chọn vai trò TK Thường, Thổ địa hoặc Admin để thử quy trình đóng góp quán.</span>

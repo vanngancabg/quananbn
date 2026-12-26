@@ -492,7 +492,7 @@
 .swipe-deck {
   position: relative;
   width: min(100%, 400px);
-  min-height: 465px;
+  min-height: 410px;
 }
 
 .swipe-card {

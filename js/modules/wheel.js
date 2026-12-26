@@ -74,10 +74,10 @@ export class LuckyWheel {
       ctx.rotate(start + slice / 2);
       ctx.textAlign = 'right';
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '700 18px "Be Vietnam Pro", sans-serif';
-      ctx.shadowColor = 'rgba(0,0,0,0.22)';
+      ctx.font = '700 16px "Be Vietnam Pro", sans-serif';
+      ctx.shadowColor = 'rgba(0,0,0,0.25)';
       ctx.shadowBlur = 4;
-      ctx.fillText(shortLabel(place.name, 18), r - 28, 6);
+      ctx.fillText(shortLabel(place.name, 14), r - 20, 6);
       ctx.restore();
     });
 
