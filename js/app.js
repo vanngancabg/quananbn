@@ -1,0 +1,1593 @@
+import {
+  AREAS,
+  MEAL_SLOTS,
+  QUICK_TAGS,
+  PRICE_TIERS,
+  ROLE_DEFS,
+  detectCurrentMealSlot,
+  formatVND,
+} from './config.js';
+import {
+  getState,
+  updateState,
+  addAudit,
+  isVipActive,
+  canPublishDirectly,
+  getAntiRepeatDays,
+  exportBackupJson,
+  importBackupJson,
+  resetDemoData,
+} from './services/store.js';
+import {
+  filterPlaces,
+  formatHour,
+  formatPriceRange,
+  getMapsUrl,
+  getPlaceFreshStatus,
+  getReturnRate,
+  isPlaceOpenNow,
+} from './modules/picker.js';
+import { LuckyWheel } from './modules/wheel.js';
+import { renderSwipeDeck } from './modules/swipe.js';
+import { renderCoupleMatch } from './modules/couple.js';
+
+const ui = {
+  view: 'pick',
+  pickMode: 'list', // list | wheel | swipe | couple
+  accountTab: 'history', // history | favorites | owner | admin
+  adminTab: 'pending', // pending | users | config | logs
+  wheelRerollsUsed: 0,
+  wheelResult: null,
+  wheelInstance: null,
+  filters: {
+    slot: detectCurrentMealSlot(),
+    priceTier: 'all',
+    street: 'all',
+    tags: [],
+    onlyOpen: false,
+    freshMode: true,
+    customDays: null,
+    search: '',
+  },
+  exploreFilters: {
+    slot: 'all',
+    street: 'all',
+    search: '',
+  },
+};
+
+const nowSlot = detectCurrentMealSlot();
+
+function escapeHtml(str = '') {
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function getCurrentArea() {
+  const s = getState();
+  return AREAS.find((a) => a.id === s.currentAreaId) || AREAS[0];
+}
+
+function showToast(message, type = 'default') {
+  const box = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = message;
+  box.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    el.style.transform = 'translateY(8px)';
+    setTimeout(() => el.remove(), 220);
+  }, 2600);
+}
+
+function openModal(html) {
+  const backdrop = document.getElementById('modal-backdrop');
+  const sheet = document.getElementById('modal-sheet');
+  sheet.innerHTML = html;
+  backdrop.classList.add('open');
+  backdrop.setAttribute('aria-hidden', 'false');
+  sheet.querySelectorAll('[data-close-modal]').forEach((b) => {
+    b.addEventListener('click', closeModal);
+  });
+}
+
+function closeModal() {
+  const backdrop = document.getElementById('modal-backdrop');
+  backdrop.classList.remove('open');
+  backdrop.setAttribute('aria-hidden', 'true');
+}
+
+function getFilteredForPick() {
+  const s = getState();
+  const days = getAntiRepeatDays(ui.filters.customDays);
+  return filterPlaces(
+    s.places,
+    {
+      areaId: s.currentAreaId,
+      slot: ui.filters.slot,
+      priceTier: ui.filters.priceTier,
+      street: ui.filters.street,
+      tags: ui.filters.tags,
+      onlyOpen: ui.filters.onlyOpen,
+      freshMode: ui.filters.freshMode,
+    },
+    days
+  );
+}
+
+function choosePlace(place) {
+  updateState((s) => {
+    const target = s.places.find((p) => p.id === place.id);
+    if (target) target.stats.goClicks = (target.stats.goClicks || 0) + 1;
+    if (s.currentRole !== 'guest') {
+      s.history.unshift({
+        placeId: place.id,
+        ateAt: Date.now(),
+        note: `Chốt đi lúc ${formatHour(new Date().getHours() + new Date().getMinutes() / 60)}`,
+      });
+    }
+  });
+  showToast(`Đã chốt "${place.name}"!`, 'success');
+  openModal(`
+    <div class="modal-head">
+      <div>
+        <span class="badge badge-fresh" style="margin-bottom:6px">Chốt đi thôi!</span>
+        <h3 class="modal-title">${escapeHtml(place.name)}</h3>
+      </div>
+      <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
+    </div>
+    <p style="font-size:14px;color:var(--ink-secondary);margin-bottom:12px">
+      ${escapeHtml(place.address)} · <strong class="tabular">${formatPriceRange(place)}</strong> · ${place.distanceKm} km
+    </p>
+    <div class="place-reason" style="margin-bottom:14px">${escapeHtml(place.reason)}</div>
+    <p style="font-size:13px;color:var(--ink-secondary);margin-bottom:14px">
+      Gửi xe: <strong>${escapeHtml(place.parking)}</strong> · Giờ bán: <strong class="tabular">${formatHour(place.openHour)} - ${formatHour(place.closeHour)}</strong>
+    </p>
+    ${place.voucher ? `<div class="place-voucher" style="margin-bottom:14px">Ưu đãi VIP: ${escapeHtml(place.voucher)}</div>` : ''}
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <a class="btn btn-primary btn-block" href="${getMapsUrl(place)}" target="_blank" rel="noopener noreferrer">Mở Google Maps chỉ đường</a>
+      <button class="btn btn-secondary btn-block" type="button" id="modal-open-review">Ăn xong rồi? Đánh giá 3 câu nhanh</button>
+    </div>
+    ${getState().currentRole === 'guest'
+      ? '<p style="font-size:12px;color:var(--ink-muted);margin-top:10px;text-align:center">Đăng nhập tài khoản để tự động lưu lịch sử chống ăn lặp lại.</p>'
+      : '<p style="font-size:12px;color:var(--jade);margin-top:10px;text-align:center">Đã lưu vào lịch sử để lần sau ưu tiên quán mới hơn.</p>'}
+  `);
+  document.getElementById('modal-open-review')?.addEventListener('click', () => openReviewModal(place));
+  refreshChrome();
+}
+
+function markAte(place) {
+  if (getState().currentRole === 'guest') {
+    showToast('Chuyển sang TK Thường để lưu lịch sử chống ngán nhé!', 'warn');
+    openRoleSwitcherModal();
+    return;
+  }
+  updateState((s) => {
+    s.history.unshift({
+      placeId: place.id,
+      ateAt: Date.now(),
+      note: 'Đánh dấu đã ăn hôm nay',
+    });
+  });
+  showToast(`Đã ghi nhận "${place.name}" — sẽ tạm ẩn khi bật Đổi gió!`, 'success');
+  renderActiveView();
+}
+
+function toggleFavorite(place) {
+  if (getState().currentRole === 'guest') {
+    showToast('Vui lòng chọn tài khoản để lưu quán yêu thích.', 'warn');
+    openRoleSwitcherModal();
+    return;
+  }
+  let added = false;
+  updateState((s) => {
+    const idx = s.favorites.indexOf(place.id);
+    if (idx >= 0) {
+      s.favorites.splice(idx, 1);
+    } else {
+      s.favorites.push(place.id);
+      added = true;
+    }
+  });
+  showToast(added ? `Đã lưu "${place.name}"` : `Đã bỏ lưu "${place.name}"`);
+  renderActiveView();
+}
+
+function openReviewModal(place) {
+  let willReturn = 'yes';
+  let priceFeel = 'dung-gia';
+  let parkingFeel = 'de-do';
+
+  openModal(`
+    <div class="modal-head">
+      <div>
+        <h3 class="modal-title">Đánh giá nhanh 3 câu</h3>
+        <p style="font-size:13px;color:var(--ink-secondary)">${escapeHtml(place.name)}</p>
+      </div>
+      <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label>1. Bạn có muốn quay lại không?</label>
+        <div class="choice-row" data-group="return">
+          <button type="button" class="choice-pill active" data-val="yes">Có, ngon</button>
+          <button type="button" class="choice-pill" data-val="maybe">Phân vân</button>
+          <button type="button" class="choice-pill" data-val="no">Không</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>2. Giá thực tế thế nào?</label>
+        <div class="choice-row" data-group="price">
+          <button type="button" class="choice-pill active" data-val="dung-gia">Đúng giá</button>
+          <button type="button" class="choice-pill" data-val="hoi-re">Hợp lý / Rẻ</button>
+          <button type="button" class="choice-pill" data-val="tang-gia">Hơi cao / Tăng</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>3. Chỗ đỗ xe &amp; giờ đông?</label>
+        <div class="choice-row" data-group="parking">
+          <button type="button" class="choice-pill active" data-val="de-do">Dễ đỗ xe</button>
+          <button type="button" class="choice-pill" data-val="hoi-chat">Hơi chật</button>
+          <button type="button" class="choice-pill" data-val="dong-gio-cao">Đông giờ cao điểm</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="rev-note">Ghi chú ngắn (không bắt buộc)</label>
+        <input class="input" id="rev-note" placeholder="VD: Nước dùng đậm, đi trước 7h30 không phải chờ">
+      </div>
+      <button class="btn btn-primary btn-block" type="button" id="rev-submit">Gửi đánh giá thực dụng</button>
+    </div>
+  `);
+
+  document.querySelectorAll('[data-group]').forEach((group) => {
+    group.querySelectorAll('.choice-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        group.querySelectorAll('.choice-pill').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        if (group.dataset.group === 'return') willReturn = btn.dataset.val;
+        if (group.dataset.group === 'price') priceFeel = btn.dataset.val;
+        if (group.dataset.group === 'parking') parkingFeel = btn.dataset.val;
+      });
+    });
+  });
+
+  document.getElementById('rev-submit').addEventListener('click', () => {
+    const note = document.getElementById('rev-note').value.trim();
+    updateState((s) => {
+      const target = s.places.find((p) => p.id === place.id);
+      if (target) {
+        if (willReturn === 'yes') target.stats.returnYes += 1;
+        if (willReturn === 'maybe') target.stats.returnMaybe += 1;
+        if (willReturn === 'no') target.stats.returnNo += 1;
+      }
+      s.reviews.unshift({
+        id: 'rev-' + Date.now(),
+        placeId: place.id,
+        placeName: place.name,
+        willReturn,
+        priceFeel,
+        parkingFeel,
+        note,
+        by: s.currentUserName,
+        at: Date.now(),
+      });
+    });
+    closeModal();
+    showToast('Cảm ơn bạn đã góp đánh giá thật cho cộng đồng!', 'success');
+    renderActiveView();
+  });
+}
+
+function openReportModal(place) {
+  openModal(`
+    <div class="modal-head">
+      <div>
+        <h3 class="modal-title">Báo cập nhật quán</h3>
+        <p style="font-size:13px;color:var(--ink-secondary)">${escapeHtml(place.name)}</p>
+      </div>
+      <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
+    </div>
+    <div class="form-grid">
+      <div class="field">
+        <label for="rep-type">Vấn đề cần báo</label>
+        <select class="select" id="rep-type">
+          <option value="Quán nghỉ / chuyển địa điểm">Quán nghỉ bán hoặc chuyển địa điểm</option>
+          <option value="Đổi giờ mở cửa">Đổi giờ mở cửa</option>
+          <option value="Tăng giá">Giá thực tế đã tăng</option>
+          <option value="Sai thông tin đỗ xe">Sai thông tin chỗ đỗ xe</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="rep-note">Chi tiết thêm</label>
+        <textarea class="textarea" id="rep-note" placeholder="VD: Quán chỉ bán đến 9h sáng..."></textarea>
+      </div>
+      <button class="btn btn-primary btn-block" type="button" id="rep-send">Gửi cho Admin / Thổ địa</button>
+    </div>
+  `);
+  document.getElementById('rep-send').addEventListener('click', () => {
+    const type = document.getElementById('rep-type').value;
+    const note = document.getElementById('rep-note').value.trim();
+    updateState((s) => {
+      s.reports.unshift({
+        id: 'rep-' + Date.now(),
+        placeId: place.id,
+        placeName: place.name,
+        type,
+        note,
+        by: s.currentUserName,
+        status: 'open',
+      });
+      addAudit(`Báo cập nhật "${place.name}": ${type}`);
+    });
+    closeModal();
+    showToast('Đã gửi báo cáo — cảm ơn bạn giữ dữ liệu luôn mới!', 'success');
+    refreshChrome();
+  });
+}
+
+function openAreaModal() {
+  const s = getState();
+  openModal(`
+    <div class="modal-head">
+      <div>
+        <h3 class="modal-title">Chọn khu vực ăn uống</h3>
+        <p style="font-size:13px;color:var(--ink-secondary)">Khởi động tại phường Bắc Giang, sẽ mở rộng dần</p>
+      </div>
+      <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
+    </div>
+    <div class="stack-list" style="margin-bottom:16px">
+      ${AREAS.map((a) => `
+        <div class="row-item">
+          <div class="row-main">
+            <div class="row-title">${escapeHtml(a.ward)}</div>
+            <div class="row-sub">Tỉnh/TP ${escapeHtml(a.province)} · ${a.status === 'active' ? 'Đang hoạt động' : 'Sắp mở rộng'}</div>
+          </div>
+          ${a.status === 'active'
+            ? `<button class="btn ${s.currentAreaId === a.id ? 'btn-jade' : 'btn-secondary'} btn-sm area-select-btn" data-id="${a.id}">${s.currentAreaId === a.id ? 'Đang chọn' : 'Chọn'}</button>`
+            : `<button class="btn btn-soft btn-sm area-vote-btn" data-ward="${escapeHtml(a.ward)}">Đề xuất mở sớm</button>`}
+        </div>`).join('')}
+    </div>
+    <div class="divider"></div>
+    <div class="field">
+      <label for="new-area-input">Khu vực của bạn chưa có tên?</label>
+      <div style="display:flex;gap:8px">
+        <input class="input" id="new-area-input" placeholder="VD: Phường Tân Tiến, TP Bắc Ninh...">
+        <button class="btn btn-primary btn-sm" id="btn-submit-area" type="button">Gửi</button>
+      </div>
+    </div>
+  `);
+
+  document.querySelectorAll('.area-select-btn').forEach((b) => {
+    b.addEventListener('click', () => {
+      updateState((st) => { st.currentAreaId = b.dataset.id; });
+      closeModal();
+      refreshChrome();
+      renderActiveView();
+    });
+  });
+
+  document.querySelectorAll('.area-vote-btn').forEach((b) => {
+    b.addEventListener('click', () => {
+      updateState((st) => {
+        st.areaRequests.unshift({ area: b.dataset.ward, by: st.currentUserName, at: Date.now() });
+      });
+      showToast(`Đã ghi nhận đề xuất mở ${b.dataset.ward}!`, 'success');
+    });
+  });
+
+  document.getElementById('btn-submit-area')?.addEventListener('click', () => {
+    const val = document.getElementById('new-area-input').value.trim();
+    if (!val) return;
+    updateState((st) => {
+      st.areaRequests.unshift({ area: val, by: st.currentUserName, at: Date.now() });
+    });
+    closeModal();
+    showToast(`Cảm ơn! Đã lưu đề xuất khu vực "${val}".`, 'success');
+  });
+}
+
+function openRoleSwitcherModal() {
+  const s = getState();
+  openModal(`
+    <div class="modal-head">
+      <div>
+        <h3 class="modal-title">Chuyển vai trò trải nghiệm</h3>
+        <p style="font-size:13px;color:var(--ink-secondary)">Xem thử toàn bộ luồng Thường, Thổ địa, VIP, Chủ quán và Admin</p>
+      </div>
+      <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
+    </div>
+    <div class="role-grid">
+      ${Object.values(ROLE_DEFS)
+        .map(
+          (r) => `
+        <button type="button" class="role-opt ${s.currentRole === r.id ? 'active' : ''}" data-role="${r.id}">
+          <div class="role-opt-name">${r.label}</div>
+          <div class="role-opt-desc">${r.desc}</div>
+        </button>`
+        )
+        .join('')}
+    </div>
+    <p style="font-size:12px;color:var(--ink-muted);margin-top:12px">
+      Bản xem trước lưu cục bộ trên trình duyệt — khi kết nối hệ thống đăng nhập thật, phân quyền sẽ được kiểm soát an toàn ở máy chủ.
+    </p>
+  `);
+  document.querySelectorAll('.role-opt').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const role = btn.dataset.role;
+      updateState((st) => {
+        st.currentRole = role;
+        const nameMap = {
+          guest: 'Khách vãng lai',
+          member: 'Bạn (Thành viên)',
+          trusted: 'Bạn (Thổ địa)',
+          vip: 'Bạn (Hội viên VIP)',
+          owner: 'Bạn (Chủ quán)',
+          admin: 'Bạn (Admin)',
+        };
+        st.currentUserName = nameMap[role] || 'Bạn';
+      });
+      if (role === 'owner') ui.accountTab = 'owner';
+      if (role === 'admin') ui.accountTab = 'admin';
+      closeModal();
+      showToast(`Đã chuyển sang vai trò ${ROLE_DEFS[role].label}`);
+      refreshChrome();
+      renderActiveView();
+    });
+  });
+}
+
+function openVipCheckoutModal(plan, kind = 'vip') {
+  const s = getState();
+  const code = `AGHN-${kind.toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+  openModal(`
+    <div class="modal-head">
+      <div>
+        <span class="badge badge-gold" style="margin-bottom:6px">Xem trước VietQR tự động</span>
+        <h3 class="modal-title">${kind === 'owner' ? 'Nâng cấp gói Chủ quán' : 'Nâng cấp tài khoản VIP'} — ${escapeHtml(plan.label)}</h3>
+      </div>
+      <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
+    </div>
+    <div class="qr-box">
+      <svg width="164" height="164" viewBox="0 0 164 164" aria-label="Mã QR mô phỏng" style="background:#fff;padding:10px;border-radius:12px;border:1px solid var(--border)">
+        <rect x="6" y="6" width="44" height="44" rx="4" fill="#1F1A17"/>
+        <rect x="13" y="13" width="30" height="30" rx="2" fill="#fff"/>
+        <rect x="20" y="20" width="16" height="16" rx="1" fill="#D94E28"/>
+        <rect x="114" y="6" width="44" height="44" rx="4" fill="#1F1A17"/>
+        <rect x="121" y="13" width="30" height="30" rx="2" fill="#fff"/>
+        <rect x="128" y="20" width="16" height="16" rx="1" fill="#1F1A17"/>
+        <rect x="6" y="114" width="44" height="44" rx="4" fill="#1F1A17"/>
+        <rect x="13" y="121" width="30" height="30" rx="2" fill="#fff"/>
+        <rect x="20" y="128" width="16" height="16" rx="1" fill="#1F1A17"/>
+        <rect x="64" y="14" width="12" height="12" fill="#1F1A17"/>
+        <rect x="86" y="14" width="14" height="14" fill="#1F1A17"/>
+        <rect x="64" y="38" width="22" height="12" fill="#1F1A17"/>
+        <rect x="62" y="62" width="40" height="40" rx="4" fill="#D94E28"/>
+        <text x="82" y="88" text-anchor="middle" fill="#fff" font-size="16" font-weight="800" font-family="sans-serif">QR</text>
+        <rect x="14" y="64" width="14" height="14" fill="#1F1A17"/>
+        <rect x="34" y="76" width="14" height="14" fill="#1F1A17"/>
+        <rect x="118" y="64" width="16" height="12" fill="#1F1A17"/>
+        <rect x="138" y="82" width="14" height="22" fill="#1F1A17"/>
+        <rect x="64" y="116" width="16" height="16" fill="#1F1A17"/>
+        <rect x="88" y="126" width="26" height="12" fill="#1F1A17"/>
+        <rect x="122" y="120" width="28" height="28" rx="3" fill="#1F1A17"/>
+      </svg>
+      <div>
+        <div style="font-size:22px;font-weight:800;color:var(--brand)" class="tabular">${formatVND(plan.price)}</div>
+        <div style="font-size:13px;color:var(--ink-secondary);margin-top:4px">
+          ${escapeHtml(s.config.vietQr.bankName)}<br>
+          STK: <strong class="tabular">${escapeHtml(s.config.vietQr.accountNo)}</strong> · ${escapeHtml(s.config.vietQr.accountHolder)}<br>
+          Nội dung: <strong>${code}</strong>
+        </div>
+      </div>
+    </div>
+    <p style="font-size:12.5px;color:var(--ink-secondary);margin:12px 0">${escapeHtml(s.config.vietQr.note)}</p>
+    <button class="btn btn-gold btn-block" id="btn-simulate-paid" type="button">Mô phỏng thanh toán thành công (tự kích hoạt)</button>
+  `);
+  document.getElementById('btn-simulate-paid').addEventListener('click', () => {
+    updateState((st) => {
+      if (kind === 'owner') {
+        st.ownerUpgraded = true;
+        st.currentRole = 'owner';
+        st.currentUserName = 'Bạn (Chủ quán)';
+        addAudit(`Kích hoạt gói nâng cấp Chủ quán (${plan.label}) — mã ${code}`);
+      } else {
+        st.vipExpiresAt = Date.now() + plan.days * 24 * 60 * 60 * 1000;
+        st.currentRole = 'vip';
+        st.currentUserName = 'Bạn (Hội viên VIP)';
+        addAudit(`Thanh toán tự động gói VIP ${plan.label} (${formatVND(plan.price)}) — mã ${code}`);
+      }
+    });
+    closeModal();
+    showToast(kind === 'owner' ? 'Đã mở khóa gói nâng cấp Chủ quán!' : 'Chúc mừng! Tài khoản đã tự động lên VIP!', 'success');
+    refreshChrome();
+    renderActiveView();
+  });
+}
+
+function renderPlaceCard(place, { hero = false } = {}) {
+  const s = getState();
+  const days = getAntiRepeatDays(ui.filters.customDays);
+  const open = isPlaceOpenNow(place);
+  const fresh = getPlaceFreshStatus(place.id, days);
+  const rr = getReturnRate(place);
+  const fav = s.favorites.includes(place.id);
+  const vip = isVipActive();
+
+  return `
+    <article class="place-card ${hero ? 'hero-pick' : ''}">
+      <div class="place-media">
+        <img src="${place.image}" alt="${escapeHtml(place.name)}" loading="lazy">
+        <div class="place-media-top">
+          <span class="media-pill ${open ? 'open' : 'closed'}">${open ? 'Đang mở' : `Mở ${formatHour(place.openHour)}`}</span>
+          <span class="media-pill ${fresh.key === 'never' ? 'fresh' : ''}">${escapeHtml(fresh.label)}</span>
+        </div>
+      </div>
+      <div class="place-body">
+        <div>
+          <h3 class="place-title">${escapeHtml(place.name)}</h3>
+          <div class="place-meta tabular" style="margin-top:4px">
+            <span>${escapeHtml(place.street)}</span>
+            <span>• ${place.distanceKm} km</span>
+            <span>• ${formatPriceRange(place)}</span>
+            ${rr ? `<span>• ${rr.pct}% muốn quay lại (${rr.total})</span>` : ''}
+          </div>
+        </div>
+        <div class="place-reason">${escapeHtml(place.reason)}</div>
+        ${place.voucher ? `<div class="place-voucher">${vip ? 'Ưu đãi VIP:' : 'Có ưu đãi VIP:'} ${escapeHtml(place.voucher)}</div>` : ''}
+        <div class="place-tags">
+          ${place.verified ? '<span class="badge badge-gold">Đã kiểm chứng</span>' : ''}
+          ${place.tags.includes('do-o-to') ? '<span class="badge badge-fresh">Đỗ ô tô</span>' : ''}
+          ${place.tags.includes('dieu-hoa') ? '<span class="badge badge-blue">Điều hòa</span>' : ''}
+          ${place.isSample ? '<span class="badge badge-neutral">Mẫu</span>' : ''}
+        </div>
+        <div class="place-actions">
+          <button class="btn btn-primary btn-sm" data-act="go" data-id="${place.id}" type="button">Chốt đi!</button>
+          <button class="btn btn-secondary btn-sm" data-act="ate" data-id="${place.id}" type="button">Đã ăn</button>
+          <button class="btn btn-secondary btn-sm" data-act="fav" data-id="${place.id}" type="button" aria-label="Lưu quán">${fav ? '♥ Đã lưu' : '♡ Lưu'}</button>
+          <button class="btn btn-secondary btn-sm" data-act="review" data-id="${place.id}" type="button">Đánh giá</button>
+          <button class="btn btn-secondary btn-sm" data-act="report" data-id="${place.id}" type="button" title="Báo quán nghỉ / đổi giờ">Báo sai</button>
+        </div>
+      </div>
+    </article>`;
+}
+
+function bindPlaceActions(root) {
+  const find = (id) => getState().places.find((p) => p.id === id);
+  root.querySelectorAll('[data-act]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const place = find(btn.dataset.id);
+      if (!place) return;
+      const act = btn.dataset.act;
+      if (act === 'go') choosePlace(place);
+      if (act === 'ate') markAte(place);
+      if (act === 'fav') toggleFavorite(place);
+      if (act === 'review') openReviewModal(place);
+      if (act === 'report') openReportModal(place);
+    });
+  });
+}
+
+/* ==================== VIEW 1: PICK ==================== */
+function renderPickView() {
+  const root = document.getElementById('view-pick');
+  const s = getState();
+  const area = getCurrentArea();
+  const vip = isVipActive();
+  const antiDays = getAntiRepeatDays(ui.filters.customDays);
+  const results = getFilteredForPick();
+  const activeSlotObj = MEAL_SLOTS.find((m) => m.id === ui.filters.slot) || MEAL_SLOTS[0];
+
+  root.innerHTML = `
+    <div class="hero-card">
+      <div class="hero-headline-row">
+        <div>
+          <h1 class="hero-title">Hôm nay ăn gì ở ${escapeHtml(area.ward)}?</h1>
+          <p class="hero-sub">${escapeHtml(activeSlotObj.desc)} · Đổi gió nhanh, không lặp lại quán cũ.</p>
+        </div>
+        <button class="btn btn-soft btn-sm" id="btn-quick-surprise" type="button">Gợi ý bất ngờ 1 quán</button>
+      </div>
+      <div class="slot-tabs" role="tablist" aria-label="Khung giờ ăn">
+        ${MEAL_SLOTS.map(
+          (m) => `
+          <button class="slot-tab ${ui.filters.slot === m.id ? 'active' : ''}" data-slot="${m.id}" role="tab" type="button">
+            <span>${m.label}</span>
+            ${m.id === nowSlot ? '<span class="now-tag">Giờ này</span>' : ''}
+          </button>`
+        ).join('')}
+      </div>
+    </div>
+
+    <div class="picker-layout">
+      <aside class="surface-card filter-panel" aria-label="Bộ lọc nhanh">
+        <div class="fresh-switch-card">
+          <div>
+            <div class="fresh-switch-title">Chế độ Đổi gió (Chống ngán)</div>
+            <div class="fresh-switch-desc">Ẩn quán vừa ăn trong <strong class="tabular">${antiDays} ngày</strong> gần đây, ưu tiên quán chưa thử</div>
+          </div>
+          <button class="toggle ${ui.filters.freshMode ? 'on' : ''}" id="toggle-fresh" type="button" role="switch" aria-checked="${ui.filters.freshMode}" aria-label="Bật tắt chế độ Đổi gió"></button>
+        </div>
+
+        ${vip && ui.filters.freshMode ? `
+          <div class="field">
+            <label for="vip-days-select">Tùy chỉnh chống ngán (VIP)</label>
+            <select class="select" id="vip-days-select">
+              <option value="7" ${antiDays === 7 ? 'selected' : ''}>Ẩn quán ăn trong 7 ngày</option>
+              <option value="14" ${antiDays === 14 ? 'selected' : ''}>Ẩn quán ăn trong 14 ngày</option>
+              <option value="30" ${antiDays === 30 ? 'selected' : ''}>Ẩn quán ăn trong 30 ngày</option>
+            </select>
+          </div>` : ''}
+
+        <div>
+          <div class="filter-group-label">Tiêu chí nhanh</div>
+          <div class="chip-row">
+            <button class="chip chip-jade ${ui.filters.onlyOpen ? 'active' : ''}" id="chip-open-now" type="button">Đang mở lúc này</button>
+            ${QUICK_TAGS.filter((t) => !t.slots || t.slots.includes(ui.filters.slot))
+              .map((t) => {
+                const locked = t.vip && !vip;
+                const active = ui.filters.tags.includes(t.id);
+                return `<button class="chip ${active ? 'active' : ''} ${locked ? 'vip-locked' : ''}" data-tag="${t.id}" data-vip="${t.vip ? '1' : '0'}" type="button">${t.label}${locked ? ' · VIP' : ''}</button>`;
+              })
+              .join('')}
+          </div>
+        </div>
+
+        <div class="form-grid cols-2">
+          <div class="field">
+            <label for="filter-price">Tầm giá</label>
+            <select class="select" id="filter-price">
+              ${PRICE_TIERS.map((pt) => `<option value="${pt.id}" ${ui.filters.priceTier === pt.id ? 'selected' : ''}>${pt.label}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="filter-street">Tuyến phố</label>
+            <select class="select" id="filter-street">
+              <option value="all">Tất cả tuyến phố</option>
+              ${area.streets.map((st) => `<option value="${escapeHtml(st)}" ${ui.filters.street === st ? 'selected' : ''}>${escapeHtml(st)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div class="filter-summary">
+          <span>Tìm thấy <strong class="tabular">${results.length}</strong> quán phù hợp</span>
+          <button class="btn btn-secondary btn-sm" id="btn-reset-filters" type="button">Xóa lọc</button>
+        </div>
+      </aside>
+
+      <div>
+        <div class="mode-bar" role="tablist" aria-label="Cách chọn quán">
+          <button class="mode-btn ${ui.pickMode === 'list' ? 'active' : ''}" data-mode="list" type="button">Gợi ý nhanh</button>
+          <button class="mode-btn ${ui.pickMode === 'wheel' ? 'active' : ''}" data-mode="wheel" type="button">Quay may mắn</button>
+          ${s.config.featureFlags.swipeMode ? `<button class="mode-btn ${ui.pickMode === 'swipe' ? 'active' : ''}" data-mode="swipe" type="button">Vuốt thẻ</button>` : ''}
+          ${s.config.featureFlags.coupleMatch ? `<button class="mode-btn ${ui.pickMode === 'couple' ? 'active' : ''}" data-mode="couple" type="button">Cặp đôi</button>` : ''}
+        </div>
+        <div id="pick-stage"></div>
+      </div>
+    </div>
+
+    <p class="muted-foot">
+      Dữ liệu quán hiện là <strong>dữ liệu mẫu tại phường Bắc Giang</strong> để dùng thử tính năng. Bản xem trước lưu cục bộ trên trình duyệt — bạn có thể thêm, sửa hoặc xuất sao lưu JSON trong mục Tài khoản.
+    </p>
+  `;
+
+  // Bind controls
+  root.querySelectorAll('.slot-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.filters.slot = btn.dataset.slot;
+      ui.wheelResult = null;
+      ui.wheelRerollsUsed = 0;
+      renderPickView();
+    });
+  });
+
+  root.querySelector('#toggle-fresh')?.addEventListener('click', () => {
+    ui.filters.freshMode = !ui.filters.freshMode;
+    ui.wheelResult = null;
+    renderPickView();
+  });
+
+  root.querySelector('#vip-days-select')?.addEventListener('change', (e) => {
+    ui.filters.customDays = Number(e.target.value);
+    renderPickView();
+  });
+
+  root.querySelector('#chip-open-now')?.addEventListener('click', () => {
+    ui.filters.onlyOpen = !ui.filters.onlyOpen;
+    renderPickView();
+  });
+
+  root.querySelectorAll('[data-tag]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (btn.dataset.vip === '1' && !isVipActive()) {
+        showToast('Bộ lọc này dành cho hội viên VIP — chuyển vai trò VIP hoặc nâng cấp để mở khóa!', 'warn');
+        switchView('vip');
+        return;
+      }
+      const id = btn.dataset.tag;
+      const idx = ui.filters.tags.indexOf(id);
+      if (idx >= 0) ui.filters.tags.splice(idx, 1);
+      else ui.filters.tags.push(id);
+      ui.wheelResult = null;
+      renderPickView();
+    });
+  });
+
+  root.querySelector('#filter-price')?.addEventListener('change', (e) => {
+    ui.filters.priceTier = e.target.value;
+    ui.wheelResult = null;
+    renderPickView();
+  });
+
+  root.querySelector('#filter-street')?.addEventListener('change', (e) => {
+    ui.filters.street = e.target.value;
+    ui.wheelResult = null;
+    renderPickView();
+  });
+
+  root.querySelector('#btn-reset-filters')?.addEventListener('click', () => {
+    ui.filters.priceTier = 'all';
+    ui.filters.street = 'all';
+    ui.filters.tags = [];
+    ui.filters.onlyOpen = false;
+    ui.filters.freshMode = false;
+    ui.wheelResult = null;
+    renderPickView();
+  });
+
+  root.querySelector('#btn-quick-surprise')?.addEventListener('click', () => {
+    if (!results.length) {
+      showToast('Chưa có quán nào khớp bộ lọc — thử tắt bớt tiêu chí nhé!');
+      return;
+    }
+    const pick = results[Math.floor(Math.random() * results.length)];
+    choosePlace(pick);
+  });
+
+  root.querySelectorAll('.mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.pickMode = btn.dataset.mode;
+      renderPickView();
+    });
+  });
+
+  // Render active stage
+  const stage = root.querySelector('#pick-stage');
+  if (ui.pickMode === 'list') {
+    if (!results.length) {
+      stage.innerHTML = `
+        <div class="empty-state">
+          <h3>Chưa có quán nào khớp hết tiêu chí</h3>
+          <p>Thử tắt bớt bộ lọc, bỏ chọn "Đang mở lúc này" hoặc tắt chế độ Đổi gió nhé.</p>
+          <button class="btn btn-primary btn-sm" id="stage-reset-btn" type="button">Xem tất cả quán trong khung giờ</button>
+        </div>`;
+      stage.querySelector('#stage-reset-btn')?.addEventListener('click', () => {
+        ui.filters.priceTier = 'all';
+        ui.filters.street = 'all';
+        ui.filters.tags = [];
+        ui.filters.onlyOpen = false;
+        ui.filters.freshMode = false;
+        renderPickView();
+      });
+    } else {
+      const top = results.slice(0, 3);
+      stage.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap">
+          <span style="font-size:13px;font-weight:700;color:var(--ink-secondary)">Top ${top.length} quán hợp nhất để chốt nhanh (không bị ngợp)</span>
+          ${results.length > 3 ? `<button class="btn btn-secondary btn-sm" id="btn-see-all-explore" type="button">Xem đủ ${results.length} quán</button>` : ''}
+        </div>
+        <div class="spotlight-grid ${top.length > 1 ? 'cols-3' : ''}">
+          ${top.map((p, i) => renderPlaceCard(p, { hero: i === 0 })).join('')}
+        </div>`;
+      bindPlaceActions(stage);
+      stage.querySelector('#btn-see-all-explore')?.addEventListener('click', () => {
+        ui.exploreFilters.slot = ui.filters.slot;
+        switchView('explore');
+      });
+    }
+  } else if (ui.pickMode === 'wheel') {
+    const maxRerolls = s.config.wheelMaxRerolls;
+    const left = Math.max(0, maxRerolls - ui.wheelRerollsUsed);
+    stage.innerHTML = `
+      <div class="surface-card wheel-wrap">
+        <div>
+          <h3 style="font-size:19px;font-weight:800">Vòng quay may mắn</h3>
+          <p style="font-size:13.5px;color:var(--ink-secondary);margin-top:2px">
+            Chỉ quay trong <strong class="tabular">${Math.min(results.length, 8)}</strong> quán hợp bộ lọc · ${isVipActive() ? 'VIP không giới hạn lượt đổi' : `Còn <strong class="tabular">${left}</strong>/${maxRerolls} lượt quay đổi gió`}
+          </p>
+        </div>
+        <div class="wheel-stage">
+          <div class="wheel-pointer" aria-hidden="true"></div>
+          <canvas id="lucky-wheel-canvas" class="wheel-canvas" width="520" height="520"></canvas>
+          <button class="wheel-hub" id="btn-spin-wheel" type="button" ${results.length ? '' : 'disabled'}>QUAY</button>
+        </div>
+        <div id="wheel-result" class="wheel-result-box">
+          ${ui.wheelResult ? renderPlaceCard(ui.wheelResult) : ''}
+        </div>
+      </div>`;
+
+    const canvas = stage.querySelector('#lucky-wheel-canvas');
+    ui.wheelInstance = new LuckyWheel(canvas, results, (picked) => {
+      ui.wheelResult = picked;
+      const box = stage.querySelector('#wheel-result');
+      box.innerHTML = renderPlaceCard(picked);
+      bindPlaceActions(box);
+      showToast(`Hôm nay ăn "${picked.name}" nhé!`, 'success');
+    });
+    if (ui.wheelResult) bindPlaceActions(stage.querySelector('#wheel-result'));
+
+    stage.querySelector('#btn-spin-wheel')?.addEventListener('click', () => {
+      if (!isVipActive() && ui.wheelResult && ui.wheelRerollsUsed >= maxRerolls) {
+        showToast('Hết lượt quay đổi rồi — chốt quán này hoặc mở VIP để quay không giới hạn!', 'warn');
+        return;
+      }
+      if (ui.wheelResult && !isVipActive()) ui.wheelRerollsUsed += 1;
+      ui.wheelInstance.spin();
+    });
+  } else if (ui.pickMode === 'swipe') {
+    renderSwipeDeck(stage, results, {
+      onChoose: choosePlace,
+      onMarkAte: markAte,
+      onReset: () => {
+        ui.filters.priceTier = 'all';
+        ui.filters.street = 'all';
+        ui.filters.tags = [];
+        ui.filters.onlyOpen = false;
+        ui.filters.freshMode = false;
+        renderPickView();
+      },
+      onSwitchWheel: () => {
+        ui.pickMode = 'wheel';
+        renderPickView();
+      },
+    });
+  } else if (ui.pickMode === 'couple') {
+    renderCoupleMatch(stage, results, {
+      onChoose: choosePlace,
+      onSwitchWheel: () => {
+        ui.pickMode = 'wheel';
+        renderPickView();
+      },
+    });
+  }
+}
+
+/* ==================== VIEW 2: EXPLORE ==================== */
+function renderExploreView() {
+  const root = document.getElementById('view-explore');
+  const s = getState();
+  const area = getCurrentArea();
+  const list = filterPlaces(
+    s.places,
+    {
+      areaId: s.currentAreaId,
+      slot: ui.exploreFilters.slot,
+      street: ui.exploreFilters.street,
+      search: ui.exploreFilters.search,
+    },
+    getAntiRepeatDays()
+  );
+
+  root.innerHTML = `
+    <div class="section-header">
+      <div>
+        <h1 class="section-title">Khám phá quán tại ${escapeHtml(area.ward)}</h1>
+        <p class="section-sub">Hiện có <strong class="tabular">${list.length}</strong> quán đã duyệt trong bộ lọc này</p>
+      </div>
+      <button class="btn btn-secondary btn-sm" id="btn-explore-area" type="button">Đề xuất khu vực mới</button>
+    </div>
+
+    <div class="search-bar-row">
+      <input class="input" id="explore-search" placeholder="Tìm theo tên quán, món ăn hoặc tuyến phố..." value="${escapeHtml(ui.exploreFilters.search)}">
+      <select class="select" id="explore-slot" style="max-width:160px">
+        <option value="all" ${ui.exploreFilters.slot === 'all' ? 'selected' : ''}>Mọi khung giờ</option>
+        ${MEAL_SLOTS.map((m) => `<option value="${m.id}" ${ui.exploreFilters.slot === m.id ? 'selected' : ''}>${m.label}</option>`).join('')}
+      </select>
+      <select class="select" id="explore-street" style="max-width:185px">
+        <option value="all" ${ui.exploreFilters.street === 'all' ? 'selected' : ''}>Mọi tuyến phố</option>
+        ${area.streets.map((st) => `<option value="${escapeHtml(st)}" ${ui.exploreFilters.street === st ? 'selected' : ''}>${escapeHtml(st)}</option>`).join('')}
+      </select>
+    </div>
+
+    ${list.length
+      ? `<div class="places-grid">${list.map((p) => renderPlaceCard(p)).join('')}</div>`
+      : `<div class="empty-state"><h3>Không tìm thấy quán phù hợp</h3><p>Thử đổi từ khóa hoặc đóng góp quán mới bạn biết cho cộng đồng!</p><button class="btn btn-primary btn-sm" id="explore-to-submit" type="button">Đóng góp quán mới</button></div>`}
+  `;
+
+  bindPlaceActions(root);
+  root.querySelector('#btn-explore-area')?.addEventListener('click', openAreaModal);
+  root.querySelector('#explore-to-submit')?.addEventListener('click', () => switchView('submit'));
+
+  const searchInput = root.querySelector('#explore-search');
+  searchInput?.addEventListener('input', (e) => {
+    ui.exploreFilters.search = e.target.value;
+    renderExploreView();
+    const restored = document.getElementById('explore-search');
+    if (restored) {
+      restored.focus();
+      restored.setSelectionRange(restored.value.length, restored.value.length);
+    }
+  });
+
+  root.querySelector('#explore-slot')?.addEventListener('change', (e) => {
+    ui.exploreFilters.slot = e.target.value;
+    renderExploreView();
+  });
+
+  root.querySelector('#explore-street')?.addEventListener('change', (e) => {
+    ui.exploreFilters.street = e.target.value;
+    renderExploreView();
+  });
+}
+
+/* ==================== VIEW 3: SUBMIT ==================== */
+function renderSubmitView() {
+  const root = document.getElementById('view-submit');
+  const s = getState();
+  const area = getCurrentArea();
+  const direct = canPublishDirectly();
+
+  root.innerHTML = `
+    <div class="section-header">
+      <div>
+        <h1 class="section-title">Đóng góp quán ngon</h1>
+        <p class="section-sub">Cùng cộng đồng làm giàu bản đồ ăn uống ${escapeHtml(area.ward)}</p>
+      </div>
+      <span class="badge ${direct ? 'badge-fresh' : 'badge-neutral'}">
+        ${direct ? 'Quyền hiện tại: Đăng thẳng không chờ duyệt' : 'Quyền hiện tại: Gửi vào hàng chờ duyệt'}
+      </span>
+    </div>
+
+    <div class="surface-card" style="max-width:720px">
+      ${s.currentRole === 'guest' ? `
+        <div class="preview-note">
+          <span>Bạn đang ở chế độ <strong>Khách</strong>. Hãy chọn vai trò TK Thường, Thổ địa hoặc Admin để thử quy trình đóng góp quán.</span>
+          <button class="btn btn-primary btn-sm" id="sub-pick-role" type="button">Chọn vai trò</button>
+        </div>` : ''}
+
+      <form id="submit-place-form" class="form-grid">
+        <div class="form-grid cols-2">
+          <div class="field">
+            <label for="sub-name">Tên quán *</label>
+            <input class="input" id="sub-name" required placeholder="VD: Bún Chả Ngon Phố Hùng Vương">
+          </div>
+          <div class="field">
+            <label for="sub-cuisine">Món chính *</label>
+            <input class="input" id="sub-cuisine" required placeholder="VD: Bún chả, Phở bò, Cà phê...">
+          </div>
+        </div>
+
+        <div class="form-grid cols-2">
+          <div class="field">
+            <label for="sub-street">Tuyến phố *</label>
+            <select class="select" id="sub-street">
+              ${area.streets.map((st) => `<option value="${escapeHtml(st)}">${escapeHtml(st)}</option>`).join('')}
+              <option value="Khác">Tuyến phố khác trong phường</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="sub-parking">Chỗ để xe</label>
+            <input class="input" id="sub-parking" placeholder="VD: Đỗ ô tô được / Xe máy thoải mái">
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Phục vụ khung giờ nào? *</label>
+          <div class="chip-row" id="sub-slots">
+            ${MEAL_SLOTS.map((m, i) => `<button type="button" class="chip ${i === 0 ? 'active' : ''}" data-sub-slot="${m.id}">${m.label}</button>`).join('')}
+          </div>
+        </div>
+
+        <div class="form-grid cols-2">
+          <div class="field">
+            <label for="sub-pmin">Giá thấp nhất (đ)</label>
+            <input class="input tabular" id="sub-pmin" type="number" value="30000" step="5000" min="5000">
+          </div>
+          <div class="field">
+            <label for="sub-pmax">Giá cao nhất (đ)</label>
+            <input class="input tabular" id="sub-pmax" type="number" value="55000" step="5000" min="10000">
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Đặc điểm quán</label>
+          <div class="chip-row" id="sub-tags">
+            ${QUICK_TAGS.map((t) => `<button type="button" class="chip" data-sub-tag="${t.id}">${t.label}</button>`).join('')}
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="sub-reason">1 câu lý do nên thử *</label>
+          <textarea class="textarea" id="sub-reason" required placeholder="VD: Nước dùng thanh, cô chủ nhiệt tình, đi sáng cuối tuần rất thích..."></textarea>
+        </div>
+
+        <button class="btn btn-primary btn-lg btn-block" type="submit">
+          ${direct ? 'Đăng quán ngay lên bản đồ' : 'Gửi quán chờ Admin / Thổ địa duyệt'}
+        </button>
+      </form>
+    </div>
+  `;
+
+  root.querySelector('#sub-pick-role')?.addEventListener('click', openRoleSwitcherModal);
+
+  root.querySelectorAll('[data-sub-slot]').forEach((b) => {
+    b.addEventListener('click', () => b.classList.toggle('active'));
+  });
+  root.querySelectorAll('[data-sub-tag]').forEach((b) => {
+    b.addEventListener('click', () => b.classList.toggle('active'));
+  });
+
+  root.querySelector('#submit-place-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const selectedSlots = Array.from(root.querySelectorAll('[data-sub-slot].active')).map((b) => b.dataset.subSlot);
+    if (!selectedSlots.length) {
+      showToast('Hãy chọn ít nhất 1 khung giờ phục vụ!', 'warn');
+      return;
+    }
+    const name = root.querySelector('#sub-name').value.trim();
+    const cuisine = root.querySelector('#sub-cuisine').value.trim();
+    const street = root.querySelector('#sub-street').value;
+    const parking = root.querySelector('#sub-parking').value.trim() || 'Xe máy thuận tiện';
+    const priceMin = Number(root.querySelector('#sub-pmin').value) || 30000;
+    const priceMax = Math.max(priceMin, Number(root.querySelector('#sub-pmax').value) || 55000);
+    const reason = root.querySelector('#sub-reason').value.trim();
+    const tags = Array.from(root.querySelectorAll('[data-sub-tag].active')).map((b) => b.dataset.subTag);
+    const avg = (priceMin + priceMax) / 2;
+    const priceTier = avg <= 45000 ? 'low' : avg <= 95000 ? 'mid' : 'high';
+    const image = selectedSlots.includes('an-vat')
+      ? './assets/an-vat.jpg'
+      : selectedSlots.includes('trua')
+        ? './assets/com-trua.jpg'
+        : './assets/pho-sang.jpg';
+
+    const status = canPublishDirectly() ? 'approved' : 'pending';
+    updateState((st) => {
+      st.places.unshift({
+        id: 'p-user-' + Date.now(),
+        name,
+        areaId: st.currentAreaId,
+        street,
+        address: `Đường ${street}, ${area.ward}`,
+        slots: selectedSlots,
+        cuisine,
+        priceMin,
+        priceMax,
+        priceTier,
+        distanceKm: Number((0.6 + Math.random() * 1.4).toFixed(1)),
+        openHour: selectedSlots.includes('sang') ? 6 : selectedSlots.includes('trua') ? 10 : 16,
+        closeHour: selectedSlots.includes('toi') ? 22.5 : selectedSlots.includes('sang') ? 10.5 : 21,
+        tags,
+        image,
+        reason,
+        parking,
+        verified: status === 'approved',
+        status,
+        submittedBy: st.currentUserName,
+        isSample: false,
+        stats: { views: 0, goClicks: 0, returnYes: 0, returnMaybe: 0, returnNo: 0 },
+        voucher: '',
+      });
+      addAudit(
+        status === 'approved'
+          ? `Đăng thẳng quán "${name}"`
+          : `Gửi quán chờ duyệt "${name}"`
+      );
+    });
+
+    showToast(
+      status === 'approved'
+        ? `Đã đăng thẳng "${name}" lên bản đồ!`
+        : `Đã gửi "${name}" vào hàng chờ duyệt của Admin / Thổ địa.`,
+      'success'
+    );
+    refreshChrome();
+    switchView(status === 'approved' ? 'explore' : 'account');
+  });
+}
+
+/* ==================== VIEW 4: VIP ==================== */
+function renderVipView() {
+  const root = document.getElementById('view-vip');
+  const s = getState();
+  const vip = isVipActive();
+  const monthly = s.config.vipPlans[0];
+  const ownerMonthly = s.config.ownerPlans[0];
+
+  root.innerHTML = `
+    <div class="section-header">
+      <div>
+        <h1 class="section-title">Nâng cấp trải nghiệm &amp; Quyền lợi Chủ quán</h1>
+        <p class="section-sub">Miễn phí tính năng cốt lõi · VIP giá chỉ bằng một ly cà phê mỗi tháng · Chủ quán miễn phí đăng tin</p>
+      </div>
+      ${vip ? '<span class="badge badge-gold">Bạn đang dùng quyền VIP</span>' : ''}
+    </div>
+
+    <div class="pricing-grid">
+      <div class="plan-card">
+        <div>
+          <span class="badge badge-neutral">Cộng đồng</span>
+          <h2 style="font-size:19px;font-weight:800;margin-top:8px">Tài khoản Thường</h2>
+        </div>
+        <div class="plan-price tabular">0đ <span>/ mãi mãi</span></div>
+        <ul class="plan-list">
+          <li>Đủ 5 khung giờ Sáng · Trưa · Ăn vặt · Tối · Quán nước</li>
+          <li>Lọc nhanh, quay may mắn (giới hạn lượt đổi), vuốt thẻ</li>
+          <li>Chống ngán mặc định ${s.config.antiRepeatDaysDefault} ngày</li>
+          <li>Đánh giá 3 câu, đóng góp quán mới (chờ duyệt)</li>
+          <li>Có cơ hội được Admin chọn làm <strong>Thổ địa uy tín</strong></li>
+        </ul>
+        <button class="btn btn-secondary btn-block" disabled type="button">Gói mặc định</button>
+      </div>
+
+      <div class="plan-card featured">
+        <div>
+          <span class="badge badge-gold">Được chọn nhiều</span>
+          <h2 style="font-size:19px;font-weight:800;margin-top:8px">Tài khoản VIP</h2>
+        </div>
+        <div class="plan-price tabular">${formatVND(monthly.price)} <span>/ tháng</span></div>
+        <ul class="plan-list">
+          <li>Tùy chỉnh chống ngán sâu (7 / 14 / 30 ngày)</li>
+          <li>Bộ lọc nâng cao: điều hòa, yên tĩnh, hợp trẻ nhỏ</li>
+          <li>Quay may mắn đổi gió không giới hạn</li>
+          <li>Chế độ <strong>Cặp đôi</strong> hai người cùng chọn quán</li>
+          <li>Ưu đãi / Voucher độc quyền từ quán đối tác</li>
+          <li>Tự động kích hoạt qua VietQR (kết nối ở Giai đoạn 2)</li>
+        </ul>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          ${s.config.vipPlans
+            .map(
+              (pl) => `<button class="btn ${pl.popular ? 'btn-gold' : 'btn-soft'} btn-sm btn-block vip-buy-btn" data-plan="${pl.id}" type="button">${pl.label} — ${formatVND(pl.price)} (${pl.note})</button>`
+            )
+            .join('')}
+        </div>
+      </div>
+
+      <div class="plan-card">
+        <div>
+          <span class="badge badge-blue">Dành cho quán ăn</span>
+          <h2 style="font-size:19px;font-weight:800;margin-top:8px">Tài khoản Chủ quán</h2>
+        </div>
+        <div class="plan-price tabular">0đ <span>đăng tin cơ bản</span></div>
+        <ul class="plan-list">
+          <li><strong>Miễn phí đăng tin</strong>, cập nhật giờ bán, địa chỉ, ảnh</li>
+          <li>Gói nâng cấp chỉ <strong class="tabular">${formatVND(ownerMonthly.price)}/tháng</strong> (như VIP)</li>
+          <li>Tung voucher hút hội viên VIP tại địa phương</li>
+          <li>Xem thống kê lượt xem, lượt bấm chốt đi, tỷ lệ quay lại</li>
+          <li>Gắn huy hiệu "Chính chủ xác minh"</li>
+        </ul>
+        <button class="btn btn-primary btn-block" id="btn-owner-upgrade" type="button">Xem gói nâng cấp Chủ quán</button>
+      </div>
+    </div>
+  `;
+
+  root.querySelectorAll('.vip-buy-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const plan = s.config.vipPlans.find((p) => p.id === btn.dataset.plan);
+      if (plan) openVipCheckoutModal(plan, 'vip');
+    });
+  });
+
+  root.querySelector('#btn-owner-upgrade')?.addEventListener('click', () => {
+    openVipCheckoutModal(s.config.ownerPlans[0], 'owner');
+  });
+}
+
+/* ==================== VIEW 5: ACCOUNT / OWNER / ADMIN ==================== */
+function renderAccountView() {
+  const root = document.getElementById('view-account');
+  const s = getState();
+  const pendingCount = s.places.filter((p) => p.status === 'pending').length;
+
+  const tabs = [
+    { id: 'history', label: `Đã ăn (${s.history.length})` },
+    { id: 'favorites', label: `Đã lưu (${s.favorites.length})` },
+    ...(s.config.featureFlags.ownerPortal ? [{ id: 'owner', label: 'Cổng Chủ quán' }] : []),
+    { id: 'admin', label: `Quản trị${pendingCount ? ` (${pendingCount})` : ''}` },
+  ];
+
+  root.innerHTML = `
+    <div class="surface-card" style="margin-bottom:var(--space-4)">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div>
+          <span class="badge ${ROLE_DEFS[s.currentRole].badgeClass ? 'badge-gold' : 'badge-neutral'}">${ROLE_DEFS[s.currentRole].label}</span>
+          <h1 class="section-title" style="margin-top:6px">${escapeHtml(s.currentUserName)}</h1>
+          <p class="section-sub">${escapeHtml(ROLE_DEFS[s.currentRole].desc)}</p>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="acc-switch-role" type="button">Đổi vai trò xem thử</button>
+      </div>
+    </div>
+
+    <div class="subtabs">
+      ${tabs.map((t) => `<button class="subtab ${ui.accountTab === t.id ? 'active' : ''}" data-atab="${t.id}" type="button">${t.label}</button>`).join('')}
+    </div>
+
+    <div id="account-tab-body"></div>
+  `;
+
+  root.querySelector('#acc-switch-role')?.addEventListener('click', openRoleSwitcherModal);
+  root.querySelectorAll('[data-atab]').forEach((b) => {
+    b.addEventListener('click', () => {
+      ui.accountTab = b.dataset.atab;
+      renderAccountView();
+    });
+  });
+
+  const body = root.querySelector('#account-tab-body');
+
+  if (ui.accountTab === 'history') {
+    if (!s.history.length) {
+      body.innerHTML = `<div class="empty-state"><h3>Chưa có lịch sử đi ăn</h3><p>Mỗi lần bấm "Chốt đi!" hoặc "Đã ăn", hệ thống sẽ ghi lại để chống gợi ý trùng.</p></div>`;
+      return;
+    }
+    body.innerHTML = `
+      <div class="stack-list">
+        ${s.history
+          .map((h) => {
+            const p = s.places.find((x) => x.id === h.placeId);
+            if (!p) return '';
+            const days = Math.floor((Date.now() - h.ateAt) / (24 * 60 * 60 * 1000));
+            return `
+              <div class="row-item">
+                <div class="row-main">
+                  <div class="row-title">${escapeHtml(p.name)}</div>
+                  <div class="row-sub">${days === 0 ? 'Hôm nay' : `${days} ngày trước`} · ${escapeHtml(h.note || '')}</div>
+                </div>
+                <button class="btn btn-secondary btn-sm" data-rev-id="${p.id}" type="button">Đánh giá 3 câu</button>
+              </div>`;
+          })
+          .join('')}
+      </div>`;
+    body.querySelectorAll('[data-rev-id]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const p = s.places.find((x) => x.id === b.dataset.revId);
+        if (p) openReviewModal(p);
+      });
+    });
+  } else if (ui.accountTab === 'favorites') {
+    const favs = s.places.filter((p) => s.favorites.includes(p.id));
+    if (!favs.length) {
+      body.innerHTML = `<div class="empty-state"><h3>Chưa lưu quán ruột nào</h3><p>Bấm ♡ Lưu ở các quán ưng ý để dễ tìm lại sau.</p></div>`;
+      return;
+    }
+    body.innerHTML = `<div class="places-grid">${favs.map((p) => renderPlaceCard(p)).join('')}</div>`;
+    bindPlaceActions(body);
+  } else if (ui.accountTab === 'owner') {
+    const myPlace = s.places.find((p) => p.id === s.ownerPlaceId) || s.places[0];
+    const rr = getReturnRate(myPlace);
+    body.innerHTML = `
+      <div class="stat-grid">
+        <div class="stat-card"><div class="stat-num tabular">${myPlace.stats.views || 0}</div><div class="stat-label">Lượt xem quán</div></div>
+        <div class="stat-card"><div class="stat-num tabular">${myPlace.stats.goClicks || 0}</div><div class="stat-label">Lượt bấm Chốt đi</div></div>
+        <div class="stat-card"><div class="stat-num tabular">${rr ? rr.pct + '%' : '—'}</div><div class="stat-label">Muốn quay lại</div></div>
+        <div class="stat-card"><div class="stat-num">${s.ownerUpgraded ? 'Đã bật' : 'Cơ bản'}</div><div class="stat-label">Gói Chủ quán</div></div>
+      </div>
+
+      <div class="surface-card">
+        <h3 style="font-size:17px;font-weight:800;margin-bottom:4px">Quản lý quán chính chủ</h3>
+        <p style="font-size:13px;color:var(--ink-secondary);margin-bottom:14px">Đăng tin &amp; sửa thông tin luôn <strong>miễn phí</strong>. Nâng cấp như VIP để tung voucher &amp; xem thống kê sâu.</p>
+        <div class="form-grid">
+          <div class="field">
+            <label for="own-place-select">Chọn quán quản lý (mẫu)</label>
+            <select class="select" id="own-place-select">
+              ${s.places.filter((p) => p.status === 'approved').map((p) => `<option value="${p.id}" ${p.id === myPlace.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="own-reason">Mô tả ngắn / món nổi bật</label>
+            <input class="input" id="own-reason" value="${escapeHtml(myPlace.reason)}">
+          </div>
+          <div class="form-grid cols-2">
+            <div class="field">
+              <label for="own-parking">Thông tin đỗ xe</label>
+              <input class="input" id="own-parking" value="${escapeHtml(myPlace.parking)}">
+            </div>
+            <div class="field">
+              <label for="own-voucher">Voucher dành cho hội viên VIP ${s.ownerUpgraded ? '' : '(Cần gói nâng cấp)'}</label>
+              <input class="input" id="own-voucher" value="${escapeHtml(myPlace.voucher || '')}" placeholder="VD: Giảm 10% đơn từ 100k" ${s.ownerUpgraded ? '' : 'disabled'}>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-primary" id="own-save-btn" type="button">Lưu cập nhật quán</button>
+            ${!s.ownerUpgraded ? `<button class="btn btn-gold" id="own-buy-btn" type="button">Mở gói nâng cấp (${formatVND(s.config.ownerPlans[0].price)}/tháng)</button>` : ''}
+          </div>
+        </div>
+      </div>`;
+
+    body.querySelector('#own-place-select')?.addEventListener('change', (e) => {
+      updateState((st) => { st.ownerPlaceId = e.target.value; });
+      renderAccountView();
+    });
+    body.querySelector('#own-save-btn')?.addEventListener('click', () => {
+      const reason = body.querySelector('#own-reason').value.trim();
+      const parking = body.querySelector('#own-parking').value.trim();
+      const voucher = body.querySelector('#own-voucher').value.trim();
+      updateState((st) => {
+        const target = st.places.find((p) => p.id === myPlace.id);
+        if (target) {
+          target.reason = reason;
+          target.parking = parking;
+          if (st.ownerUpgraded) target.voucher = voucher;
+        }
+        addAudit(`Chủ quán cập nhật "${myPlace.name}"`);
+      });
+      showToast('Đã lưu thông tin quán!', 'success');
+    });
+    body.querySelector('#own-buy-btn')?.addEventListener('click', () => {
+      openVipCheckoutModal(s.config.ownerPlans[0], 'owner');
+    });
+  } else if (ui.accountTab === 'admin') {
+    const approvedCount = s.places.filter((p) => p.status === 'approved').length;
+    const pendingPlaces = s.places.filter((p) => p.status === 'pending');
+
+    body.innerHTML = `
+      <div class="stat-grid">
+        <div class="stat-card"><div class="stat-num tabular">${approvedCount}</div><div class="stat-label">Quán đang hiển thị</div></div>
+        <div class="stat-card"><div class="stat-num tabular">${pendingPlaces.length}</div><div class="stat-label">Bài chờ duyệt</div></div>
+        <div class="stat-card"><div class="stat-num tabular">${s.reports.length}</div><div class="stat-label">Báo sai thông tin</div></div>
+        <div class="stat-card"><div class="stat-num tabular">${s.areaRequests.length}</div><div class="stat-label">Đề xuất khu vực</div></div>
+      </div>
+
+      <div class="subtabs">
+        <button class="subtab ${ui.adminTab === 'pending' ? 'active' : ''}" data-adtab="pending" type="button">Duyệt bài (${pendingPlaces.length})</button>
+        <button class="subtab ${ui.adminTab === 'users' ? 'active' : ''}" data-adtab="users" type="button">TK Uy tín (Thổ địa)</button>
+        <button class="subtab ${ui.adminTab === 'config' ? 'active' : ''}" data-adtab="config" type="button">Cấu hình &amp; Sao lưu</button>
+        <button class="subtab ${ui.adminTab === 'logs' ? 'active' : ''}" data-adtab="logs" type="button">Nhật ký (${s.auditLog.length})</button>
+      </div>
+      <div id="admin-inner"></div>
+    `;
+
+    body.querySelectorAll('[data-adtab]').forEach((b) => {
+      b.addEventListener('click', () => {
+        ui.adminTab = b.dataset.adtab;
+        renderAccountView();
+      });
+    });
+
+    const inner = body.querySelector('#admin-inner');
+    if (ui.adminTab === 'pending') {
+      const pendingHtml = pendingPlaces.length
+        ? `<div class="stack-list">${pendingPlaces
+            .map(
+              (p) => `
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-title">${escapeHtml(p.name)}</div>
+                <div class="row-sub">${escapeHtml(p.street)} · ${formatPriceRange(p)} · Gửi bởi ${escapeHtml(p.submittedBy)}</div>
+                <div class="row-sub" style="color:var(--ink-primary)">${escapeHtml(p.reason)}</div>
+              </div>
+              <div style="display:flex;gap:6px">
+                <button class="btn btn-jade btn-sm adm-approve" data-id="${p.id}" type="button">Duyệt đăng</button>
+                <button class="btn btn-danger-soft btn-sm adm-reject" data-id="${p.id}" type="button">Từ chối</button>
+              </div>
+            </div>`
+            )
+            .join('')}</div>`
+        : `<div class="empty-state"><h3>Không còn bài chờ duyệt</h3><p>Tất cả đóng góp từ cộng đồng đã được xử lý gọn gàng.</p></div>`;
+
+      const reportHtml = s.reports.length
+        ? `<h4 style="font-size:15px;font-weight:800;margin:18px 0 8px">Báo cáo cập nhật từ cộng đồng</h4>
+           <div class="stack-list">${s.reports.map((r) => `<div class="row-item"><div class="row-main"><div class="row-title">${escapeHtml(r.placeName)} — ${escapeHtml(r.type)}</div><div class="row-sub">${escapeHtml(r.note || 'Không có ghi chú')} · ${escapeHtml(r.by)}</div></div></div>`).join('')}</div>`
+        : '';
+
+      const areaReqHtml = s.areaRequests.length
+        ? `<h4 style="font-size:15px;font-weight:800;margin:18px 0 8px">Đề xuất mở rộng khu vực</h4>
+           <div class="stack-list">${s.areaRequests.map((a) => `<div class="row-item"><div class="row-main"><div class="row-title">${escapeHtml(a.area)}</div><div class="row-sub">Người đề xuất: ${escapeHtml(a.by)}</div></div></div>`).join('')}</div>`
+        : '';
+
+      inner.innerHTML = pendingHtml + reportHtml + areaReqHtml;
+
+      inner.querySelectorAll('.adm-approve').forEach((b) => {
+        b.addEventListener('click', () => {
+          updateState((st) => {
+            const p = st.places.find((x) => x.id === b.dataset.id);
+            if (p) {
+              p.status = 'approved';
+              p.verified = true;
+              addAudit(`Admin duyệt quán "${p.name}"`);
+            }
+          });
+          showToast('Đã duyệt và đưa quán lên bản đồ!', 'success');
+          refreshChrome();
+          renderAccountView();
+        });
+      });
+
+      inner.querySelectorAll('.adm-reject').forEach((b) => {
+        b.addEventListener('click', () => {
+          updateState((st) => {
+            const p = st.places.find((x) => x.id === b.dataset.id);
+            st.places = st.places.filter((x) => x.id !== b.dataset.id);
+            if (p) addAudit(`Admin từ chối bài "${p.name}"`);
+          });
+          showToast('Đã xóa bài chờ duyệt.');
+          refreshChrome();
+          renderAccountView();
+        });
+      });
+    } else if (ui.adminTab === 'users') {
+      inner.innerHTML = `
+        <p style="font-size:13px;color:var(--ink-secondary);margin-bottom:10px">Admin có thể cấp hoặc thu hồi quyền <strong>Thổ địa (tài khoản uy tín)</strong> để cho phép đăng quán thẳng không chờ duyệt.</p>
+        <div class="stack-list">
+          ${s.users
+            .map(
+              (u) => `
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-title">${escapeHtml(u.name)} <span class="badge ${u.role === 'trusted' ? 'badge-fresh' : u.role === 'vip' ? 'badge-gold' : 'badge-neutral'}">${ROLE_DEFS[u.role]?.label || u.role}</span></div>
+                <div class="row-sub">${escapeHtml(u.email)} · ${u.contributions} đóng góp</div>
+              </div>
+              <button class="btn ${u.role === 'trusted' ? 'btn-danger-soft' : 'btn-jade'} btn-sm adm-toggle-trust" data-uid="${u.id}" type="button">
+                ${u.role === 'trusted' ? 'Gỡ quyền Thổ địa' : 'Chọn làm Thổ địa'}
+              </button>
+            </div>`
+            )
+            .join('')}
+        </div>`;
+      inner.querySelectorAll('.adm-toggle-trust').forEach((b) => {
+        b.addEventListener('click', () => {
+          updateState((st) => {
+            const u = st.users.find((x) => x.id === b.dataset.uid);
+            if (u) {
+              u.role = u.role === 'trusted' ? 'member' : 'trusted';
+              addAudit(`${u.role === 'trusted' ? 'Cấp' : 'Gỡ'} quyền Thổ địa cho ${u.name}`);
+            }
+          });
+          showToast('Đã cập nhật quyền Thổ địa!', 'success');
+          renderAccountView();
+        });
+      });
+    } else if (ui.adminTab === 'config') {
+      inner.innerHTML = `
+        <div class="surface-card form-grid">
+          <h4 style="font-size:15.5px;font-weight:800">Cấu hình động (không cần sửa code)</h4>
+          <div class="form-grid cols-2">
+            <div class="field">
+              <label for="cfg-days">Số ngày chống ngán (TK Thường)</label>
+              <input class="input tabular" id="cfg-days" type="number" min="1" max="30" value="${s.config.antiRepeatDaysDefault}">
+            </div>
+            <div class="field">
+              <label for="cfg-vip-price">Giá VIP 1 tháng (đ)</label>
+              <input class="input tabular" id="cfg-vip-price" type="number" step="1000" value="${s.config.vipPlans[0].price}">
+            </div>
+          </div>
+          <div class="chip-row">
+            <button class="chip ${s.config.featureFlags.swipeMode ? 'active' : ''}" id="flag-swipe" type="button">Bật Vuốt thẻ</button>
+            <button class="chip ${s.config.featureFlags.coupleMatch ? 'active' : ''}" id="flag-couple" type="button">Bật Chế độ Cặp đôi</button>
+            <button class="chip ${s.config.featureFlags.ownerPortal ? 'active' : ''}" id="flag-owner" type="button">Bật Cổng Chủ quán</button>
+          </div>
+          <button class="btn btn-primary" id="cfg-save-btn" type="button">Lưu cấu hình</button>
+
+          <div class="divider"></div>
+          <h4 style="font-size:15.5px;font-weight:800">Sao lưu &amp; Đồng bộ dữ liệu (dễ lưu lên Google Drive)</h4>
+          <p style="font-size:13px;color:var(--ink-secondary)">Xuất toàn bộ quán ăn, cấu hình và lịch sử thay đổi thành 1 file <code>.json</code> để cất trên Google Drive hoặc khôi phục lại bất cứ lúc nào.</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-secondary btn-sm" id="btn-export-json" type="button">Tải bản sao lưu (.json)</button>
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer">
+              Nhập file sao lưu
+              <input type="file" id="input-import-json" accept="application/json" style="display:none">
+            </label>
+            <button class="btn btn-danger-soft btn-sm" id="btn-reset-demo" type="button">Đặt lại dữ liệu mẫu</button>
+          </div>
+        </div>`;
+
+      inner.querySelector('#flag-swipe')?.addEventListener('click', (e) => e.currentTarget.classList.toggle('active'));
+      inner.querySelector('#flag-couple')?.addEventListener('click', (e) => e.currentTarget.classList.toggle('active'));
+      inner.querySelector('#flag-owner')?.addEventListener('click', (e) => e.currentTarget.classList.toggle('active'));
+
+      inner.querySelector('#cfg-save-btn')?.addEventListener('click', () => {
+        const days = Math.max(1, Number(inner.querySelector('#cfg-days').value) || 7);
+        const vipPrice = Math.max(0, Number(inner.querySelector('#cfg-vip-price').value) || 29000);
+        updateState((st) => {
+          st.config.antiRepeatDaysDefault = days;
+          st.config.vipPlans[0].price = vipPrice;
+          st.config.ownerPlans[0].price = vipPrice;
+          st.config.featureFlags.swipeMode = inner.querySelector('#flag-swipe').classList.contains('active');
+          st.config.featureFlags.coupleMatch = inner.querySelector('#flag-couple').classList.contains('active');
+          st.config.featureFlags.ownerPortal = inner.querySelector('#flag-owner').classList.contains('active');
+          addAudit(`Cập nhật cấu hình động: chống ngán ${days} ngày, giá VIP ${formatVND(vipPrice)}`);
+        });
+        showToast('Đã lưu cấu hình mới!', 'success');
+        renderAccountView();
+      });
+
+      inner.querySelector('#btn-export-json')?.addEventListener('click', () => {
+        const blob = new Blob([exportBackupJson()], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `an-gi-hom-nay-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        showToast('Đã tải xuống file sao lưu JSON!', 'success');
+      });
+
+      inner.querySelector('#input-import-json')?.addEventListener('change', (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            importBackupJson(String(reader.result));
+            showToast('Đã khôi phục dữ liệu từ file sao lưu!', 'success');
+            renderAccountView();
+          } catch (err) {
+            showToast(err.message || 'File JSON không hợp lệ', 'warn');
+          }
+        };
+        reader.readAsText(file);
+      });
+
+      inner.querySelector('#btn-reset-demo')?.addEventListener('click', () => {
+        resetDemoData();
+        showToast('Đã khôi phục dữ liệu mẫu ban đầu.');
+        refreshChrome();
+        renderAccountView();
+      });
+    } else if (ui.adminTab === 'logs') {
+      inner.innerHTML = `
+        <div class="stack-list">
+          ${s.auditLog.map((l) => `<div class="row-item"><div class="row-main"><div class="row-title">${escapeHtml(l.action)}</div><div class="row-sub">${escapeHtml(l.actor)} · ${escapeHtml(l.time)}</div></div></div>`).join('')}
+        </div>`;
+    }
+  }
+}
+
+function renderActiveView() {
+  document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
+  document.getElementById(`view-${ui.view}`)?.classList.add('active');
+  document.querySelectorAll('[data-nav]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.nav === ui.view);
+  });
+
+  if (ui.view === 'pick') renderPickView();
+  if (ui.view === 'explore') renderExploreView();
+  if (ui.view === 'submit') renderSubmitView();
+  if (ui.view === 'vip') renderVipView();
+  if (ui.view === 'account') renderAccountView();
+}
+
+function switchView(view) {
+  ui.view = view;
+  renderActiveView();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function refreshChrome() {
+  const s = getState();
+  const area = getCurrentArea();
+  const role = ROLE_DEFS[s.currentRole] || ROLE_DEFS.member;
+  document.getElementById('current-area-label').textContent = area.ward;
+  const chip = document.getElementById('btn-role-chip');
+  chip.className = `role-chip ${role.badgeClass}`;
+  document.getElementById('role-chip-label').textContent = role.label;
+
+  const pending = s.places.filter((p) => p.status === 'pending').length;
+  const badge = document.getElementById('admin-pending-badge');
+  if (pending > 0) {
+    badge.style.display = 'grid';
+    badge.textContent = String(pending);
+  } else {
+    badge.style.display = 'none';
+  }
+}
+
+function init() {
+  document.querySelectorAll('[data-nav]').forEach((b) => {
+    b.addEventListener('click', () => switchView(b.dataset.nav));
+  });
+  document.getElementById('btn-area-picker')?.addEventListener('click', openAreaModal);
+  document.getElementById('btn-role-chip')?.addEventListener('click', openRoleSwitcherModal);
+  document.getElementById('modal-backdrop')?.addEventListener('click', (e) => {
+    if (e.target.id === 'modal-backdrop') closeModal();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeModal();
+  });
+
+  refreshChrome();
+  renderActiveView();
+}
+
+init();

@@ -1,0 +1,166 @@
+import { formatPriceRange, getReturnRate, isPlaceOpenNow } from './picker.js';
+
+export function renderSwipeDeck(container, places, handlers) {
+  if (!places.length) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <h3>Hết thẻ trong bộ lọc hiện tại</h3>
+        <p>Thử tắt bớt điều kiện lọc hoặc tắt chế độ Đổi gió để xem thêm quán nhé.</p>
+        <button class="btn btn-primary btn-sm" id="swipe-reset-btn">Đặt lại bộ lọc</button>
+      </div>`;
+    container.querySelector('#swipe-reset-btn')?.addEventListener('click', handlers.onReset);
+    return;
+  }
+
+  let index = 0;
+
+  function draw() {
+    if (index >= places.length) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <h3>Bạn đã lướt hết ${places.length} quán hợp gu!</h3>
+          <p>Bạn có thể quay lại từ đầu hoặc chuyển sang vòng quay để máy chốt nhanh giúp.</p>
+          <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+            <button class="btn btn-secondary btn-sm" id="swipe-replay-btn">Lướt lại từ đầu</button>
+            <button class="btn btn-primary btn-sm" id="swipe-to-wheel-btn">Chuyển sang Quay may mắn</button>
+          </div>
+        </div>`;
+      container.querySelector('#swipe-replay-btn')?.addEventListener('click', () => {
+        index = 0;
+        draw();
+      });
+      container.querySelector('#swipe-to-wheel-btn')?.addEventListener('click', handlers.onSwitchWheel);
+      return;
+    }
+
+    const current = places[index];
+    const next = places[index + 1];
+    const open = isPlaceOpenNow(current);
+    const rr = getReturnRate(current);
+
+    container.innerHTML = `
+      <div class="swipe-wrap">
+        <div class="swipe-deck">
+          ${next ? `
+            <div class="swipe-card behind" aria-hidden="true">
+              <div class="place-media" style="height:220px"><img src="${next.image}" alt=""></div>
+              <div class="place-body"><h3 class="place-title">${next.name}</h3></div>
+            </div>` : ''}
+          <div class="swipe-card" id="active-swipe-card">
+            <div class="swipe-stamp like" id="stamp-like">CHỐT!</div>
+            <div class="swipe-stamp nope" id="stamp-nope">BỎ QUA</div>
+            <div class="place-media" style="height:235px;flex-shrink:0">
+              <img src="${current.image}" alt="${current.name}">
+              <div class="place-media-top">
+                <span class="media-pill ${open ? 'open' : 'closed'}">${open ? 'Đang mở' : 'Ngoài giờ'}</span>
+                <span class="media-pill">${index + 1}/${places.length}</span>
+              </div>
+            </div>
+            <div class="place-body">
+              <div>
+                <h3 class="place-title">${current.name}</h3>
+                <div class="place-meta tabular" style="margin-top:4px">
+                  <span>${current.street}</span>
+                  <span>• ${current.distanceKm} km</span>
+                  <span>• ${formatPriceRange(current)}</span>
+                  ${rr ? `<span>• ${rr.pct}% muốn quay lại</span>` : ''}
+                </div>
+              </div>
+              <div class="place-reason">${current.reason}</div>
+              <div class="place-tags">
+                ${current.tags.includes('do-o-to') ? '<span class="badge badge-fresh">Đỗ ô tô được</span>' : ''}
+                ${current.verified ? '<span class="badge badge-gold">Đã kiểm chứng</span>' : ''}
+                ${current.voucher ? '<span class="badge badge-gold">Có ưu đãi VIP</span>' : ''}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="swipe-controls">
+          <button class="swipe-circle skip" id="btn-swipe-skip" title="Bỏ qua (vuốt trái)" aria-label="Bỏ qua">✕</button>
+          <button class="swipe-circle ate" id="btn-swipe-ate" title="Đánh dấu đã ăn hôm nay" aria-label="Đã ăn rồi">✓</button>
+          <button class="swipe-circle go" id="btn-swipe-go" title="Chốt quán này (vuốt phải)" aria-label="Chốt quán này">♥</button>
+        </div>
+        <p style="font-size:12.5px;color:var(--ink-muted)">Vuốt trái bỏ qua · Bấm ✓ đã ăn rồi · Vuốt phải để chốt đi</p>
+      </div>`;
+
+    const card = container.querySelector('#active-swipe-card');
+    const likeStamp = container.querySelector('#stamp-like');
+    const nopeStamp = container.querySelector('#stamp-nope');
+
+    let startX = 0;
+    let dx = 0;
+    let dragging = false;
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+
+    const commit = (dir) => {
+      cleanup();
+      if (dir === 'right') {
+        card.style.transform = 'translateX(130%) rotate(16deg)';
+        card.style.opacity = '0';
+        setTimeout(() => {
+          handlers.onChoose(current);
+          index += 1;
+          draw();
+        }, 180);
+      } else if (dir === 'left') {
+        card.style.transform = 'translateX(-130%) rotate(-16deg)';
+        card.style.opacity = '0';
+        setTimeout(() => {
+          index += 1;
+          draw();
+        }, 180);
+      } else if (dir === 'ate') {
+        handlers.onMarkAte(current);
+        card.style.transform = 'translateY(-110%) scale(0.92)';
+        card.style.opacity = '0';
+        setTimeout(() => {
+          index += 1;
+          draw();
+        }, 180);
+      }
+    };
+
+    container.querySelector('#btn-swipe-skip')?.addEventListener('click', () => commit('left'));
+    container.querySelector('#btn-swipe-ate')?.addEventListener('click', () => commit('ate'));
+    container.querySelector('#btn-swipe-go')?.addEventListener('click', () => commit('right'));
+
+    const onDown = (e) => {
+      dragging = true;
+      startX = e.clientX ?? e.touches?.[0]?.clientX ?? 0;
+      dx = 0;
+      card.classList.add('dragging');
+    };
+
+    const onMove = (e) => {
+      if (!dragging) return;
+      const x = e.clientX ?? e.touches?.[0]?.clientX ?? 0;
+      dx = x - startX;
+      card.style.transform = `translateX(${dx}px) rotate(${dx * 0.045}deg)`;
+      const ratio = Math.min(1, Math.abs(dx) / 90);
+      likeStamp.style.opacity = dx > 10 ? String(ratio) : '0';
+      nopeStamp.style.opacity = dx < -10 ? String(ratio) : '0';
+    };
+
+    const onUp = () => {
+      if (!dragging) return;
+      dragging = false;
+      card.classList.remove('dragging');
+      if (dx > 85) return commit('right');
+      if (dx < -85) return commit('left');
+      card.style.transform = '';
+      likeStamp.style.opacity = '0';
+      nopeStamp.style.opacity = '0';
+    };
+
+    card.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
+
+  draw();
+}
