@@ -1,3 +1,4 @@
+import { getFoodTypeLabel } from '../config.js';
 import { hasEatenRecently, getLastEatenAt } from '../services/store.js';
 
 export function isPlaceOpenNow(place, date = new Date()) {
@@ -51,6 +52,11 @@ export function filterPlaces(places, filters, antiRepeatDays) {
     .filter((p) => p.status === 'approved')
     .filter((p) => !filters.areaId || p.areaId === filters.areaId)
     .filter((p) => !filters.slot || filters.slot === 'all' || p.slots.includes(filters.slot))
+    .filter((p) => {
+      if (!filters.foodTypes || !filters.foodTypes.length) return true;
+      const types = p.foodTypes || [];
+      return filters.foodTypes.some((ft) => types.includes(ft));
+    })
     .filter((p) => !filters.priceTier || filters.priceTier === 'all' || p.priceTier === filters.priceTier)
     .filter((p) => !filters.street || filters.street === 'all' || p.street === filters.street)
     .filter((p) => {
@@ -68,15 +74,16 @@ export function filterPlaces(places, filters, antiRepeatDays) {
     .filter((p) => {
       if (!filters.search) return true;
       const q = filters.search.trim().toLowerCase();
+      const typeLabels = (p.foodTypes || []).map((ft) => getFoodTypeLabel(ft).toLowerCase()).join(' ');
       return (
         p.name.toLowerCase().includes(q) ||
         p.street.toLowerCase().includes(q) ||
         p.cuisine.toLowerCase().includes(q) ||
+        typeLabels.includes(q) ||
         p.reason.toLowerCase().includes(q)
       );
     })
     .sort((a, b) => {
-      // Ưu tiên quán chưa từng thử khi bật Đổi gió
       const aNever = getLastEatenAt(a.id) ? 1 : 0;
       const bNever = getLastEatenAt(b.id) ? 1 : 0;
       if (filters.freshMode && aNever !== bNever) return aNever - bNever;

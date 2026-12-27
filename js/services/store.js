@@ -2,6 +2,7 @@ import { DEFAULT_CONFIG } from '../config.js';
 import { SEED_PLACES, SEED_USERS, SEED_AUDIT_LOG } from '../data/seed-places.js';
 
 const STORAGE_KEY = 'angihomnay_state_v1';
+const SCHEMA_VERSION = 2;
 
 /**
  * Store lớp trừu tượng lưu trữ dữ liệu.
@@ -11,6 +12,7 @@ const STORAGE_KEY = 'angihomnay_state_v1';
 function buildInitialState() {
   const twoDaysAgo = Date.now() - 2 * 24 * 60 * 60 * 1000;
   return {
+    schemaVersion: SCHEMA_VERSION,
     config: structuredClone(DEFAULT_CONFIG),
     currentAreaId: DEFAULT_CONFIG.defaultAreaId,
     currentRole: 'member',
@@ -31,6 +33,59 @@ function buildInitialState() {
   };
 }
 
+function inferFoodTypes(place) {
+  const text = `${place.name || ''} ${place.cuisine || ''} ${place.reason || ''}`.toLowerCase();
+  const out = [];
+  if (/(bò|bo )/.test(text)) out.push('bo');
+  if (/(gà|ga )/.test(text)) out.push('ga');
+  if (/(vịt|ngan)/.test(text)) out.push('vit');
+  if (/(lợn|sườn|chả|đậu|mọc|nem|cuốn|xôi thịt|thịt)/.test(text)) out.push('lon');
+  if (/(cá|hải sản|bề bề|cua|tôm|mực|lẩu thái)/.test(text)) out.push('ca-hai-san');
+  if (/(bánh|xôi)/.test(text)) out.push('banh-xoi');
+  if (/(chè|tào phớ|sữa chua|bánh ngọt)/.test(text)) out.push('che-ngot');
+  if (/(cà phê|cafe)/.test(text)) out.push('ca-phe');
+  if (/(trà|nước ép)/.test(text)) out.push('tra-nuoc');
+  if (/(chay)/.test(text)) out.push('chay');
+  return out.length ? [...new Set(out)] : ['lon'];
+}
+
+function migrateState(merged) {
+  const seedById = new Map(SEED_PLACES.map((p) => [p.id, p]));
+  let changed = false;
+
+  merged.places = (merged.places || []).map((p) => {
+    if (!Array.isArray(p.foodTypes) || !p.foodTypes.length) {
+      changed = true;
+      const seed = seedById.get(p.id);
+      return {
+        ...p,
+        foodTypes: seed?.foodTypes ? [...seed.foodTypes] : inferFoodTypes(p),
+      };
+    }
+    return p;
+  });
+
+  if ((merged.schemaVersion || 1) < SCHEMA_VERSION) {
+    const existingIds = new Set(merged.places.map((p) => p.id));
+    SEED_PLACES.forEach((sp) => {
+      if (!existingIds.has(sp.id)) {
+        merged.places.push(structuredClone(sp));
+      }
+    });
+    merged.schemaVersion = SCHEMA_VERSION;
+    changed = true;
+  }
+
+  if (changed) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn localStorage
+    }
+  }
+  return merged;
+}
+
 let state = loadState();
 const listeners = new Set();
 
@@ -40,7 +95,7 @@ function loadState() {
     if (!raw) return buildInitialState();
     const parsed = JSON.parse(raw);
     const base = buildInitialState();
-    return {
+    const merged = {
       ...base,
       ...parsed,
       config: {
@@ -52,6 +107,7 @@ function loadState() {
         },
       },
     };
+    return migrateState(merged);
   } catch {
     return buildInitialState();
   }
@@ -127,7 +183,7 @@ export function exportBackupJson() {
     {
       exportedAt: new Date().toISOString(),
       app: state.config.appName,
-      version: 1,
+      version: SCHEMA_VERSION,
       data: {
         config: state.config,
         places: state.places,
@@ -148,7 +204,10 @@ export function importBackupJson(jsonText) {
   if (!Array.isArray(d.places)) {
     throw new Error('File sao lưu thiếu danh sách quán hợp lệ.');
   }
-  state.places = d.places;
+  state.places = d.places.map((p) => ({
+    ...p,
+    foodTypes: Array.isArray(p.foodTypes) && p.foodTypes.length ? p.foodTypes : inferFoodTypes(p),
+  }));
   if (d.config) state.config = { ...state.config, ...d.config };
   if (Array.isArray(d.users)) state.users = d.users;
   if (Array.isArray(d.areaRequests)) state.areaRequests = d.areaRequests;

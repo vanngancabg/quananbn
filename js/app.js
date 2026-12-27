@@ -1,11 +1,13 @@
 import {
   AREAS,
   MEAL_SLOTS,
+  FOOD_TYPES,
   QUICK_TAGS,
   PRICE_TIERS,
   ROLE_DEFS,
   detectCurrentMealSlot,
   formatVND,
+  getFoodTypeLabel,
 } from './config.js';
 import {
   getState,
@@ -36,11 +38,13 @@ const ui = {
   pickMode: 'list', // list | wheel | swipe | couple
   accountTab: 'history', // history | favorites | owner | admin
   adminTab: 'pending', // pending | users | config | logs
+  moreFiltersOpen: false,
   wheelRerollsUsed: 0,
   wheelResult: null,
   wheelInstance: null,
   filters: {
     slot: detectCurrentMealSlot(),
+    foodTypes: [],
     priceTier: 'all',
     street: 'all',
     tags: [],
@@ -51,6 +55,7 @@ const ui = {
   },
   exploreFilters: {
     slot: 'all',
+    foodType: 'all',
     street: 'all',
     search: '',
   },
@@ -110,6 +115,7 @@ function getFilteredForPick() {
     {
       areaId: s.currentAreaId,
       slot: ui.filters.slot,
+      foodTypes: ui.filters.foodTypes,
       priceTier: ui.filters.priceTier,
       street: ui.filters.street,
       tags: ui.filters.tags,
@@ -540,6 +546,7 @@ function renderPlaceCard(place, { hero = false } = {}) {
         <div class="place-reason">${escapeHtml(place.reason)}</div>
         ${place.voucher ? `<div class="place-voucher">${vip ? 'Ưu đãi VIP:' : 'Có ưu đãi VIP:'} ${escapeHtml(place.voucher)}</div>` : ''}
         <div class="place-tags">
+          ${(place.foodTypes || []).map((ft) => `<span class="badge badge-food">${escapeHtml(getFoodTypeLabel(ft))}</span>`).join('')}
           ${place.verified ? '<span class="badge badge-gold">Đã kiểm chứng</span>' : ''}
           ${place.tags.includes('do-o-to') ? '<span class="badge badge-fresh">Đỗ ô tô</span>' : ''}
           ${place.tags.includes('dieu-hoa') ? '<span class="badge badge-blue">Điều hòa</span>' : ''}
@@ -581,13 +588,19 @@ function renderPickView() {
   const antiDays = getAntiRepeatDays(ui.filters.customDays);
   const results = getFilteredForPick();
   const activeSlotObj = MEAL_SLOTS.find((m) => m.id === ui.filters.slot) || MEAL_SLOTS[0];
+  const slotFoodTypes = FOOD_TYPES.filter((f) => f.slots.includes(ui.filters.slot));
+  const extraCount =
+    (ui.filters.onlyOpen ? 1 : 0) +
+    ui.filters.tags.length +
+    (ui.filters.priceTier !== 'all' ? 1 : 0) +
+    (ui.filters.street !== 'all' ? 1 : 0);
 
   root.innerHTML = `
     <div class="hero-card">
       <div class="hero-headline-row">
         <div>
           <h1 class="hero-title">Hôm nay ăn gì ở ${escapeHtml(area.ward)}?</h1>
-          <p class="hero-sub">${escapeHtml(activeSlotObj.desc)} · Đổi gió nhanh, không lặp lại quán cũ.</p>
+          <p class="hero-sub">${escapeHtml(activeSlotObj.desc)} · Chọn nhanh theo loại món (Thịt bò, Gà, Vịt...).</p>
         </div>
         <button class="btn btn-soft btn-sm" id="btn-quick-surprise" type="button">Gợi ý bất ngờ 1 quán</button>
       </div>
@@ -603,7 +616,23 @@ function renderPickView() {
     </div>
 
     <div class="picker-layout">
-      <aside class="surface-card filter-panel" aria-label="Bộ lọc nhanh">
+      <aside class="surface-card filter-panel" aria-label="Chọn loại món và bộ lọc">
+        <div>
+          <div class="filter-group-label">
+            <span>Bạn muốn ăn loại món gì?</span>
+            ${ui.filters.foodTypes.length ? `<span class="tabular">${ui.filters.foodTypes.length} đã chọn</span>` : ''}
+          </div>
+          <div class="chip-row">
+            <button class="chip foodtype-chip ${ui.filters.foodTypes.length === 0 ? 'active' : ''}" id="chip-food-all" type="button">Tất cả</button>
+            ${slotFoodTypes
+              .map((ft) => {
+                const active = ui.filters.foodTypes.includes(ft.id);
+                return `<button class="chip foodtype-chip ${active ? 'active' : ''}" data-foodtype="${ft.id}" type="button">${ft.label}</button>`;
+              })
+              .join('')}
+          </div>
+        </div>
+
         <div class="fresh-switch-card">
           <div>
             <div class="fresh-switch-title">Chế độ Đổi gió (Chống ngán)</div>
@@ -622,35 +651,40 @@ function renderPickView() {
             </select>
           </div>` : ''}
 
-        <div>
-          <div class="filter-group-label">Tiêu chí nhanh</div>
-          <div class="chip-row">
-            <button class="chip chip-jade ${ui.filters.onlyOpen ? 'active' : ''}" id="chip-open-now" type="button">Đang mở lúc này</button>
-            ${QUICK_TAGS.filter((t) => !t.slots || t.slots.includes(ui.filters.slot))
-              .map((t) => {
-                const locked = t.vip && !vip;
-                const active = ui.filters.tags.includes(t.id);
-                return `<button class="chip ${active ? 'active' : ''} ${locked ? 'vip-locked' : ''}" data-tag="${t.id}" data-vip="${t.vip ? '1' : '0'}" type="button">${t.label}${locked ? ' · VIP' : ''}</button>`;
-              })
-              .join('')}
-          </div>
-        </div>
+        <details class="more-filters" id="more-filters-box" ${ui.moreFiltersOpen || extraCount > 0 ? 'open' : ''}>
+          <summary>
+            <span>Lọc thêm (giờ mở, đỗ xe, giá, phố)</span>
+            <span class="badge ${extraCount ? 'badge-fav' : 'badge-neutral'}">${extraCount ? `${extraCount} đang bật` : 'Tùy chọn'}</span>
+          </summary>
+          <div class="more-filters-body">
+            <div class="chip-row">
+              <button class="chip chip-jade ${ui.filters.onlyOpen ? 'active' : ''}" id="chip-open-now" type="button">Đang mở lúc này</button>
+              ${QUICK_TAGS.filter((t) => !t.slots || t.slots.includes(ui.filters.slot))
+                .map((t) => {
+                  const locked = t.vip && !vip;
+                  const active = ui.filters.tags.includes(t.id);
+                  return `<button class="chip ${active ? 'active' : ''} ${locked ? 'vip-locked' : ''}" data-tag="${t.id}" data-vip="${t.vip ? '1' : '0'}" type="button">${t.label}${locked ? ' · VIP' : ''}</button>`;
+                })
+                .join('')}
+            </div>
 
-        <div class="form-grid cols-2">
-          <div class="field">
-            <label for="filter-price">Tầm giá</label>
-            <select class="select" id="filter-price">
-              ${PRICE_TIERS.map((pt) => `<option value="${pt.id}" ${ui.filters.priceTier === pt.id ? 'selected' : ''}>${pt.label}</option>`).join('')}
-            </select>
+            <div class="form-grid cols-2">
+              <div class="field">
+                <label for="filter-price">Tầm giá</label>
+                <select class="select" id="filter-price">
+                  ${PRICE_TIERS.map((pt) => `<option value="${pt.id}" ${ui.filters.priceTier === pt.id ? 'selected' : ''}>${pt.label}</option>`).join('')}
+                </select>
+              </div>
+              <div class="field">
+                <label for="filter-street">Tuyến phố</label>
+                <select class="select" id="filter-street">
+                  <option value="all">Tất cả tuyến phố</option>
+                  ${area.streets.map((st) => `<option value="${escapeHtml(st)}" ${ui.filters.street === st ? 'selected' : ''}>${escapeHtml(st)}</option>`).join('')}
+                </select>
+              </div>
+            </div>
           </div>
-          <div class="field">
-            <label for="filter-street">Tuyến phố</label>
-            <select class="select" id="filter-street">
-              <option value="all">Tất cả tuyến phố</option>
-              ${area.streets.map((st) => `<option value="${escapeHtml(st)}" ${ui.filters.street === st ? 'selected' : ''}>${escapeHtml(st)}</option>`).join('')}
-            </select>
-          </div>
-        </div>
+        </details>
 
         <div class="filter-summary">
           <span>Tìm thấy <strong class="tabular">${results.length}</strong> quán phù hợp</span>
@@ -678,10 +712,33 @@ function renderPickView() {
   root.querySelectorAll('.slot-tab').forEach((btn) => {
     btn.addEventListener('click', () => {
       ui.filters.slot = btn.dataset.slot;
+      const validIds = new Set(FOOD_TYPES.filter((f) => f.slots.includes(ui.filters.slot)).map((f) => f.id));
+      ui.filters.foodTypes = ui.filters.foodTypes.filter((id) => validIds.has(id));
       ui.wheelResult = null;
       ui.wheelRerollsUsed = 0;
       renderPickView();
     });
+  });
+
+  root.querySelector('#chip-food-all')?.addEventListener('click', () => {
+    ui.filters.foodTypes = [];
+    ui.wheelResult = null;
+    renderPickView();
+  });
+
+  root.querySelectorAll('[data-foodtype]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.foodtype;
+      const idx = ui.filters.foodTypes.indexOf(id);
+      if (idx >= 0) ui.filters.foodTypes.splice(idx, 1);
+      else ui.filters.foodTypes.push(id);
+      ui.wheelResult = null;
+      renderPickView();
+    });
+  });
+
+  root.querySelector('#more-filters-box')?.addEventListener('toggle', (e) => {
+    ui.moreFiltersOpen = e.currentTarget.open;
   });
 
   root.querySelector('#toggle-fresh')?.addEventListener('click', () => {
@@ -729,6 +786,7 @@ function renderPickView() {
   });
 
   root.querySelector('#btn-reset-filters')?.addEventListener('click', () => {
+    ui.filters.foodTypes = [];
     ui.filters.priceTier = 'all';
     ui.filters.street = 'all';
     ui.filters.tags = [];
@@ -761,10 +819,11 @@ function renderPickView() {
       stage.innerHTML = `
         <div class="empty-state">
           <h3>Chưa có quán nào khớp hết tiêu chí</h3>
-          <p>Thử tắt bớt bộ lọc, bỏ chọn "Đang mở lúc này" hoặc tắt chế độ Đổi gió nhé.</p>
+          <p>Thử chọn thêm loại món khác, tắt "Đang mở lúc này" hoặc tắt chế độ Đổi gió nhé.</p>
           <button class="btn btn-primary btn-sm" id="stage-reset-btn" type="button">Xem tất cả quán trong khung giờ</button>
         </div>`;
       stage.querySelector('#stage-reset-btn')?.addEventListener('click', () => {
+        ui.filters.foodTypes = [];
         ui.filters.priceTier = 'all';
         ui.filters.street = 'all';
         ui.filters.tags = [];
@@ -836,6 +895,7 @@ function renderPickView() {
       onChoose: choosePlace,
       onMarkAte: markAte,
       onReset: () => {
+        ui.filters.foodTypes = [];
         ui.filters.priceTier = 'all';
         ui.filters.street = 'all';
         ui.filters.tags = [];
@@ -869,6 +929,7 @@ function renderExploreView() {
     {
       areaId: s.currentAreaId,
       slot: ui.exploreFilters.slot,
+      foodTypes: ui.exploreFilters.foodType === 'all' ? [] : [ui.exploreFilters.foodType],
       street: ui.exploreFilters.street,
       search: ui.exploreFilters.search,
     },
@@ -885,12 +946,16 @@ function renderExploreView() {
     </div>
 
     <div class="search-bar-row">
-      <input class="input" id="explore-search" placeholder="Tìm theo tên quán, món ăn hoặc tuyến phố..." value="${escapeHtml(ui.exploreFilters.search)}">
-      <select class="select" id="explore-slot" style="max-width:160px">
+      <input class="input" id="explore-search" placeholder="Tìm theo tên quán, loại món (thịt bò, gà...) hoặc phố..." value="${escapeHtml(ui.exploreFilters.search)}">
+      <select class="select" id="explore-foodtype" style="max-width:175px">
+        <option value="all" ${ui.exploreFilters.foodType === 'all' ? 'selected' : ''}>Mọi loại món</option>
+        ${FOOD_TYPES.map((ft) => `<option value="${ft.id}" ${ui.exploreFilters.foodType === ft.id ? 'selected' : ''}>${ft.label}</option>`).join('')}
+      </select>
+      <select class="select" id="explore-slot" style="max-width:155px">
         <option value="all" ${ui.exploreFilters.slot === 'all' ? 'selected' : ''}>Mọi khung giờ</option>
         ${MEAL_SLOTS.map((m) => `<option value="${m.id}" ${ui.exploreFilters.slot === m.id ? 'selected' : ''}>${m.label}</option>`).join('')}
       </select>
-      <select class="select" id="explore-street" style="max-width:185px">
+      <select class="select" id="explore-street" style="max-width:180px">
         <option value="all" ${ui.exploreFilters.street === 'all' ? 'selected' : ''}>Mọi tuyến phố</option>
         ${area.streets.map((st) => `<option value="${escapeHtml(st)}" ${ui.exploreFilters.street === st ? 'selected' : ''}>${escapeHtml(st)}</option>`).join('')}
       </select>
@@ -914,6 +979,11 @@ function renderExploreView() {
       restored.focus();
       restored.setSelectionRange(restored.value.length, restored.value.length);
     }
+  });
+
+  root.querySelector('#explore-foodtype')?.addEventListener('change', (e) => {
+    ui.exploreFilters.foodType = e.target.value;
+    renderExploreView();
   });
 
   root.querySelector('#explore-slot')?.addEventListener('change', (e) => {
@@ -979,6 +1049,13 @@ function renderSubmitView() {
         </div>
 
         <div class="field">
+          <label>Loại món ăn (chọn 1 hoặc nhiều) *</label>
+          <div class="chip-row" id="sub-foodtypes">
+            ${FOOD_TYPES.map((ft) => `<button type="button" class="chip" data-sub-foodtype="${ft.id}">${ft.label}</button>`).join('')}
+          </div>
+        </div>
+
+        <div class="field">
           <label>Phục vụ khung giờ nào? *</label>
           <div class="chip-row" id="sub-slots">
             ${MEAL_SLOTS.map((m, i) => `<button type="button" class="chip ${i === 0 ? 'active' : ''}" data-sub-slot="${m.id}">${m.label}</button>`).join('')}
@@ -1017,6 +1094,9 @@ function renderSubmitView() {
 
   root.querySelector('#sub-pick-role')?.addEventListener('click', openRoleSwitcherModal);
 
+  root.querySelectorAll('[data-sub-foodtype]').forEach((b) => {
+    b.addEventListener('click', () => b.classList.toggle('active'));
+  });
   root.querySelectorAll('[data-sub-slot]').forEach((b) => {
     b.addEventListener('click', () => b.classList.toggle('active'));
   });
@@ -1026,6 +1106,11 @@ function renderSubmitView() {
 
   root.querySelector('#submit-place-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
+    const selectedFoodTypes = Array.from(root.querySelectorAll('[data-sub-foodtype].active')).map((b) => b.dataset.subFoodtype);
+    if (!selectedFoodTypes.length) {
+      showToast('Hãy chọn ít nhất 1 loại món ăn (VD: Thịt bò, Thịt gà...)!', 'warn');
+      return;
+    }
     const selectedSlots = Array.from(root.querySelectorAll('[data-sub-slot].active')).map((b) => b.dataset.subSlot);
     if (!selectedSlots.length) {
       showToast('Hãy chọn ít nhất 1 khung giờ phục vụ!', 'warn');
@@ -1056,6 +1141,7 @@ function renderSubmitView() {
         street,
         address: `Đường ${street}, ${area.ward}`,
         slots: selectedSlots,
+        foodTypes: selectedFoodTypes,
         cuisine,
         priceMin,
         priceMax,
@@ -1280,6 +1366,12 @@ function renderAccountView() {
             </select>
           </div>
           <div class="field">
+            <label>Loại món ăn của quán</label>
+            <div class="chip-row" id="own-foodtypes">
+              ${FOOD_TYPES.map((ft) => `<button type="button" class="chip ${(myPlace.foodTypes || []).includes(ft.id) ? 'active' : ''}" data-own-ft="${ft.id}">${ft.label}</button>`).join('')}
+            </div>
+          </div>
+          <div class="field">
             <label for="own-reason">Mô tả ngắn / món nổi bật</label>
             <input class="input" id="own-reason" value="${escapeHtml(myPlace.reason)}">
           </div>
@@ -1300,6 +1392,9 @@ function renderAccountView() {
         </div>
       </div>`;
 
+    body.querySelectorAll('[data-own-ft]').forEach((b) => {
+      b.addEventListener('click', () => b.classList.toggle('active'));
+    });
     body.querySelector('#own-place-select')?.addEventListener('change', (e) => {
       updateState((st) => { st.ownerPlaceId = e.target.value; });
       renderAccountView();
@@ -1308,11 +1403,13 @@ function renderAccountView() {
       const reason = body.querySelector('#own-reason').value.trim();
       const parking = body.querySelector('#own-parking').value.trim();
       const voucher = body.querySelector('#own-voucher').value.trim();
+      const selectedFt = Array.from(body.querySelectorAll('[data-own-ft].active')).map((b) => b.dataset.ownFt);
       updateState((st) => {
         const target = st.places.find((p) => p.id === myPlace.id);
         if (target) {
           target.reason = reason;
           target.parking = parking;
+          if (selectedFt.length) target.foodTypes = selectedFt;
           if (st.ownerUpgraded) target.voucher = voucher;
         }
         addAudit(`Chủ quán cập nhật "${myPlace.name}"`);
@@ -1359,7 +1456,7 @@ function renderAccountView() {
             <div class="row-item">
               <div class="row-main">
                 <div class="row-title">${escapeHtml(p.name)}</div>
-                <div class="row-sub">${escapeHtml(p.street)} · ${formatPriceRange(p)} · Gửi bởi ${escapeHtml(p.submittedBy)}</div>
+                <div class="row-sub">${escapeHtml((p.foodTypes || []).map(getFoodTypeLabel).join(', ') || 'Chưa phân loại')} · ${escapeHtml(p.street)} · ${formatPriceRange(p)} · Gửi bởi ${escapeHtml(p.submittedBy)}</div>
                 <div class="row-sub" style="color:var(--ink-primary)">${escapeHtml(p.reason)}</div>
               </div>
               <div style="display:flex;gap:6px">

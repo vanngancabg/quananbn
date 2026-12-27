@@ -118,6 +118,23 @@ export const MEAL_SLOTS = [
   { id: 'quan-nuoc', label: 'Quán nước', hours: [0, 24], desc: 'Cà phê, trà sữa, nước mát chill nhẹ' },
 ];
 
+export const FOOD_TYPES = [
+  { id: 'bo', label: 'Thịt bò', slots: ['sang', 'trua', 'toi'] },
+  { id: 'ga', label: 'Thịt gà', slots: ['sang', 'trua', 'toi'] },
+  { id: 'vit', label: 'Thịt vịt / Ngan', slots: ['sang', 'trua', 'toi'] },
+  { id: 'lon', label: 'Thịt lợn', slots: ['sang', 'trua', 'toi', 'an-vat'] },
+  { id: 'ca-hai-san', label: 'Cá / Hải sản', slots: ['sang', 'trua', 'toi'] },
+  { id: 'banh-xoi', label: 'Bánh / Xôi', slots: ['sang', 'an-vat'] },
+  { id: 'chay', label: 'Đồ chay / Nhẹ bụng', slots: ['sang', 'trua', 'toi'] },
+  { id: 'che-ngot', label: 'Chè / Đồ ngọt', slots: ['an-vat', 'quan-nuoc'] },
+  { id: 'ca-phe', label: 'Cà phê', slots: ['quan-nuoc', 'sang'] },
+  { id: 'tra-nuoc', label: 'Trà / Nước ép', slots: ['quan-nuoc', 'an-vat'] },
+];
+
+export function getFoodTypeLabel(id) {
+  return FOOD_TYPES.find((f) => f.id === id)?.label || id;
+}
+
 export const QUICK_TAGS = [
   { id: 'do-nuoc', label: 'Đồ nước nóng', slots: ['sang', 'trua', 'toi'] },
   { id: 'do-kho', label: 'Đồ khô / Cơm', slots: ['sang', 'trua', 'toi'] },

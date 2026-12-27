@@ -146,6 +146,66 @@
   opacity: 0.78;
 }
 
+.foodtype-chip {
+  padding: 8px 14px;
+  font-size: 13.5px;
+  font-weight: 700;
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.foodtype-chip:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.foodtype-chip.active {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+  box-shadow: 0 3px 10px rgba(217, 78, 40, 0.22);
+}
+
+.more-filters {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.more-filters summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  padding: 4px 0;
+  user-select: none;
+}
+
+.more-filters summary::-webkit-details-marker {
+  display: none;
+}
+
+.more-filters summary:hover {
+  color: var(--ink-primary);
+}
+
+.more-filters-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 10px;
+}
+
+.badge-food {
+  background: var(--brand-soft);
+  color: var(--brand);
+  border: 1px solid var(--brand-border);
+}
+
 /* Anti-repeat switch */
 .fresh-switch-card {
   display: flex;
