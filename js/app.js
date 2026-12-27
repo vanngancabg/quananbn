@@ -24,7 +24,17 @@ import {
   wasLastSaveOk,
   getAllFoodTypes,
   addCustomFoodType,
+  getCurrentAccount,
 } from './services/store.js';
+import {
+  registerAccount,
+  loginAccount,
+  loginAsDemoAccount,
+  logoutAccount,
+  updateAccountProfile,
+  changeAccountPassword,
+  resetDemoPassword,
+} from './modules/auth.js';
 import {
   filterPlaces,
   formatHour,
@@ -47,7 +57,9 @@ import { renderCoupleMatch } from './modules/couple.js';
 const ui = {
   view: 'pick',
   pickMode: 'list', // list | wheel | swipe | couple
-  accountTab: 'history', // history | favorites | owner | admin
+  accountTab: 'history', // history | favorites | profile | owner | admin
+  authTab: 'login', // login | register | forgot
+  authError: '',
   adminTab: 'pending', // pending | users | config | logs
   moreFiltersOpen: false,
   wheelRerollsUsed: 0,
@@ -218,12 +230,17 @@ function choosePlace(place) {
   refreshChrome();
 }
 
+function requireLogin(message, preferredTab = 'login') {
+  if (getState().currentRole !== 'guest') return true;
+  showToast(message || 'Vui lòng đăng nhập hoặc đăng ký tài khoản miễn phí!', 'warn');
+  ui.authTab = preferredTab;
+  ui.authError = '';
+  switchView('account');
+  return false;
+}
+
 function markAte(place) {
-  if (getState().currentRole === 'guest') {
-    showToast('Chuyển sang TK Thường để lưu lịch sử chống ngán nhé!', 'warn');
-    openRoleSwitcherModal();
-    return;
-  }
+  if (!requireLogin('Đăng nhập để lưu lịch sử Đã ăn và chống lặp lại quán cũ!')) return;
   updateState((s) => {
     s.history.unshift({
       placeId: place.id,
@@ -236,11 +253,7 @@ function markAte(place) {
 }
 
 function toggleFavorite(place) {
-  if (getState().currentRole === 'guest') {
-    showToast('Vui lòng chọn tài khoản để lưu quán yêu thích.', 'warn');
-    openRoleSwitcherModal();
-    return;
-  }
+  if (!requireLogin('Đăng nhập để lưu quán yêu thích vào sổ tay riêng!')) return;
   let added = false;
   updateState((s) => {
     const idx = s.favorites.indexOf(place.id);
@@ -499,6 +512,7 @@ function openRoleSwitcherModal() {
 }
 
 function openVipCheckoutModal(plan, kind = 'vip') {
+  if (!requireLogin('Vui lòng đăng nhập hoặc đăng ký trước khi nâng cấp gói!', 'register')) return;
   const s = getState();
   const code = `AGHN-${kind.toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
   openModal(`
@@ -547,15 +561,26 @@ function openVipCheckoutModal(plan, kind = 'vip') {
   `);
   document.getElementById('btn-simulate-paid').addEventListener('click', () => {
     updateState((st) => {
+      const acc = st.accounts.find((a) => a.id === st.currentUserId);
+      const uRow = st.users.find((u) => u.id === st.currentUserId);
       if (kind === 'owner') {
         st.ownerUpgraded = true;
-        st.currentRole = 'owner';
-        st.currentUserName = 'Bạn (Chủ quán)';
+        if (st.currentRole !== 'admin') st.currentRole = 'owner';
+        if (acc) {
+          acc.ownerUpgraded = true;
+          if (acc.role !== 'admin') acc.role = 'owner';
+        }
+        if (uRow && uRow.role !== 'admin') uRow.role = 'owner';
         addAudit(`Kích hoạt gói nâng cấp Chủ quán (${plan.label}) — mã ${code}`);
       } else {
-        st.vipExpiresAt = Date.now() + plan.days * 24 * 60 * 60 * 1000;
-        st.currentRole = 'vip';
-        st.currentUserName = 'Bạn (Hội viên VIP)';
+        const exp = Date.now() + plan.days * 24 * 60 * 60 * 1000;
+        st.vipExpiresAt = exp;
+        if (st.currentRole === 'member' || st.currentRole === 'trusted') st.currentRole = 'vip';
+        if (acc) {
+          acc.vipExpiresAt = exp;
+          if (acc.role === 'member' || acc.role === 'trusted') acc.role = 'vip';
+        }
+        if (uRow && (uRow.role === 'member' || uRow.role === 'trusted')) uRow.role = 'vip';
         addAudit(`Thanh toán tự động gói VIP ${plan.label} (${formatVND(plan.price)}) — mã ${code}`);
       }
     });
@@ -1107,9 +1132,12 @@ function renderSubmitView() {
 
     <div class="surface-card" style="max-width:740px;margin:0 auto">
       ${s.currentRole === 'guest' ? `
-        <div class="preview-note">
-          <span>Bạn đang ở chế độ <strong>Khách</strong>. Hãy chọn vai trò TK Thường, Thổ địa hoặc Admin để thử quy trình đóng góp quán.</span>
-          <button class="btn btn-primary btn-sm" id="sub-pick-role" type="button">Chọn vai trò</button>
+        <div class="preview-note" style="flex-wrap:wrap;justify-content:space-between;align-items:center">
+          <span>Bạn đang là <strong>Khách</strong>. Đăng nhập hoặc tạo tài khoản miễn phí để đóng góp quán ngon cho cộng đồng!</span>
+          <div style="display:flex;gap:6px">
+            <button class="btn btn-primary btn-sm" id="sub-go-login" type="button">Đăng nhập</button>
+            <button class="btn btn-secondary btn-sm" id="sub-go-register" type="button">Đăng ký</button>
+          </div>
         </div>` : ''}
 
       <form id="submit-place-form" class="form-grid">
@@ -1242,7 +1270,16 @@ function renderSubmitView() {
     </div>
   `;
 
-  root.querySelector('#sub-pick-role')?.addEventListener('click', openRoleSwitcherModal);
+  root.querySelector('#sub-go-login')?.addEventListener('click', () => {
+    ui.authTab = 'login';
+    ui.authError = '';
+    switchView('account');
+  });
+  root.querySelector('#sub-go-register')?.addEventListener('click', () => {
+    ui.authTab = 'register';
+    ui.authError = '';
+    switchView('account');
+  });
 
   const uploadBox = root.querySelector('#sub-upload-box');
   const photoCountBadge = root.querySelector('#sub-photo-count');
@@ -1463,6 +1500,7 @@ function renderSubmitView() {
 
   root.querySelector('#submit-place-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
+    if (!requireLogin('Bạn cần đăng nhập hoặc đăng ký để đóng góp quán ngon!')) return;
     const selectedFoodTypes = [...ui.draftSubmit.selectedFoodTypes];
     if (!selectedFoodTypes.length) {
       showToast(
@@ -1564,6 +1602,10 @@ function renderSubmitView() {
         stats: { views: 0, goClicks: 0, returnYes: 0, returnMaybe: 0, returnNo: 0 },
         voucher: '',
       });
+      const acc = st.accounts.find((a) => a.id === st.currentUserId);
+      if (acc) acc.contributions = (acc.contributions || 0) + 1;
+      const uRow = st.users.find((u) => u.id === st.currentUserId);
+      if (uRow) uRow.contributions = (uRow.contributions || 0) + 1;
       addAudit(
         status === 'approved'
           ? `Đăng thẳng ${getVenueTypeLabel(venueType).toLowerCase()} "${name}" (${venueImage ? 'Ảnh bìa + Ảnh quán' : 'Ảnh bìa'}, đã ghim Maps)`
@@ -1684,29 +1726,295 @@ function renderVipView() {
   });
 }
 
-/* ==================== VIEW 5: ACCOUNT / OWNER / ADMIN ==================== */
+/* ==================== VIEW 5: ACCOUNT / AUTH / OWNER / ADMIN ==================== */
+function formatDateVi(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+}
+
+function getInitials(name = '') {
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '?';
+  return (parts[parts.length - 1][0] || '?').toUpperCase();
+}
+
+function bindPasswordToggles(root) {
+  root.querySelectorAll('.pw-toggle').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const input = document.getElementById(btn.dataset.target);
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.textContent = show ? 'Ẩn' : 'Hiện';
+    });
+  });
+}
+
+function renderGuestAuthView(root) {
+  const s = getState();
+  const demoAccounts = (s.accounts || []).filter((a) => a.isDemo);
+
+  root.innerHTML = `
+    <div class="auth-shell">
+      <div style="text-align:center">
+        <span class="badge badge-neutral" style="margin-bottom:6px">Bạn đang truy cập với tư cách Khách</span>
+        <h1 class="section-title" style="font-size:24px">Tài khoản Ăn gì hôm nay</h1>
+        <p class="section-sub">Đăng nhập hoặc tạo tài khoản miễn phí để lưu quán ruột, chống ăn lặp và đóng góp quán mới.</p>
+      </div>
+
+      <div class="surface-card">
+        <div class="auth-tabs" role="tablist">
+          <button class="auth-tab ${ui.authTab === 'login' ? 'active' : ''}" data-authtab="login" type="button">Đăng nhập</button>
+          <button class="auth-tab ${ui.authTab === 'register' ? 'active' : ''}" data-authtab="register" type="button">Đăng ký</button>
+        </div>
+
+        ${ui.authError ? `<div class="auth-error" style="margin-bottom:14px">${escapeHtml(ui.authError)}</div>` : ''}
+
+        ${ui.authTab === 'login' ? `
+          <form id="form-login" class="form-grid">
+            <div class="field">
+              <label for="login-id">Email hoặc Số điện thoại</label>
+              <input class="input" id="login-id" required autocomplete="username" placeholder="VD: thanhvien@angihomnay.vn hoặc 0912345678">
+            </div>
+            <div class="field">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <label for="login-pw" style="margin:0">Mật khẩu</label>
+                <button class="auth-link-btn" id="btn-go-forgot" type="button">Quên mật khẩu?</button>
+              </div>
+              <div class="pw-wrap">
+                <input class="input" id="login-pw" type="password" required autocomplete="current-password" placeholder="Nhập mật khẩu">
+                <button class="pw-toggle" data-target="login-pw" type="button">Hiện</button>
+              </div>
+            </div>
+            <button class="btn btn-primary btn-lg btn-block" type="submit">Đăng nhập</button>
+          </form>
+        ` : ui.authTab === 'register' ? `
+          <form id="form-register" class="form-grid">
+            <ul class="auth-benefits">
+              <li>Tự động lưu lịch sử <strong>Đã ăn</strong> để chống lặp lại quán cũ</li>
+              <li>Lưu danh sách quán ruột, đánh giá 3 câu &amp; đóng góp quán ngon</li>
+              <li>Miễn phí mãi mãi, có cơ hội lên <strong>Thổ địa uy tín</strong></li>
+            </ul>
+            <div class="field">
+              <label for="reg-name">Họ và tên hiển thị *</label>
+              <input class="input" id="reg-name" required placeholder="VD: Nguyễn Văn An">
+            </div>
+            <div class="field">
+              <label for="reg-id">Email hoặc Số điện thoại *</label>
+              <input class="input" id="reg-id" required placeholder="VD: an@gmail.com hoặc 0912345678">
+            </div>
+            <div class="field">
+              <label for="reg-pw">Mật khẩu (tối thiểu 6 ký tự) *</label>
+              <div class="pw-wrap">
+                <input class="input" id="reg-pw" type="password" required minlength="6" autocomplete="new-password" placeholder="Nhập mật khẩu">
+                <button class="pw-toggle" data-target="reg-pw" type="button">Hiện</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="reg-pw2">Nhập lại mật khẩu *</label>
+              <div class="pw-wrap">
+                <input class="input" id="reg-pw2" type="password" required minlength="6" autocomplete="new-password" placeholder="Nhập lại mật khẩu">
+                <button class="pw-toggle" data-target="reg-pw2" type="button">Hiện</button>
+              </div>
+            </div>
+            <button class="btn btn-primary btn-lg btn-block" type="submit">Tạo tài khoản miễn phí</button>
+          </form>
+        ` : `
+          <form id="form-forgot" class="form-grid">
+            <p style="font-size:13.5px;color:var(--ink-secondary)">Nhập Email hoặc Số điện thoại đã đăng ký để đặt lại mật khẩu mới (bản mô phỏng cục bộ).</p>
+            <div class="field">
+              <label for="fg-id">Email hoặc Số điện thoại *</label>
+              <input class="input" id="fg-id" required placeholder="VD: thanhvien@angihomnay.vn">
+            </div>
+            <div class="field">
+              <label for="fg-pw">Mật khẩu mới (tối thiểu 6 ký tự) *</label>
+              <div class="pw-wrap">
+                <input class="input" id="fg-pw" type="password" required minlength="6" placeholder="Mật khẩu mới">
+                <button class="pw-toggle" data-target="fg-pw" type="button">Hiện</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="fg-pw2">Nhập lại mật khẩu mới *</label>
+              <input class="input" id="fg-pw2" type="password" required minlength="6" placeholder="Nhập lại mật khẩu mới">
+            </div>
+            <button class="btn btn-primary btn-block" type="submit">Đặt lại mật khẩu</button>
+            <button class="btn btn-secondary btn-sm btn-block" id="btn-back-login" type="button">Quay lại Đăng nhập</button>
+          </form>
+        `}
+      </div>
+
+      <div class="surface-card">
+        <div style="margin-bottom:10px">
+          <div style="font-size:13.5px;font-weight:800">Dùng thử nhanh tài khoản mẫu</div>
+          <p style="font-size:12px;color:var(--ink-secondary);margin-top:2px">Bấm 1 chạm để kiểm thử từng quyền (hoặc tự đăng nhập bằng mật khẩu <code>123456</code>):</p>
+        </div>
+        <div class="demo-acc-grid">
+          ${demoAccounts
+            .map(
+              (a) => `
+            <button type="button" class="role-opt demo-login-btn" data-aid="${a.id}">
+              <div class="role-opt-name">${ROLE_DEFS[a.role]?.label || a.role}</div>
+              <div class="role-opt-desc">${escapeHtml(a.name)}</div>
+            </button>`
+            )
+            .join('')}
+        </div>
+      </div>
+
+      <p class="muted-foot" style="margin-top:0">
+        Bản xem trước lưu cục bộ trên trình duyệt (mật khẩu đã băm SHA-256). Khi chạy cộng đồng thật, phần này sẽ nối với hệ thống đăng nhập bảo mật trên máy chủ.
+      </p>
+    </div>
+  `;
+
+  bindPasswordToggles(root);
+
+  root.querySelectorAll('[data-authtab]').forEach((b) => {
+    b.addEventListener('click', () => {
+      ui.authTab = b.dataset.authtab;
+      ui.authError = '';
+      renderAccountView();
+    });
+  });
+
+  root.querySelector('#btn-go-forgot')?.addEventListener('click', () => {
+    ui.authTab = 'forgot';
+    ui.authError = '';
+    renderAccountView();
+  });
+
+  root.querySelector('#btn-back-login')?.addEventListener('click', () => {
+    ui.authTab = 'login';
+    ui.authError = '';
+    renderAccountView();
+  });
+
+  root.querySelector('#form-login')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    ui.authError = '';
+    try {
+      const acc = await loginAccount({
+        identifier: root.querySelector('#login-id').value,
+        password: root.querySelector('#login-pw').value,
+      });
+      ui.accountTab = acc.role === 'admin' ? 'admin' : acc.role === 'owner' ? 'owner' : 'history';
+      showToast(`Chào mừng trở lại, ${acc.name}!`, 'success');
+      refreshChrome();
+      renderAccountView();
+    } catch (err) {
+      ui.authError = err.message || 'Đăng nhập chưa thành công.';
+      renderAccountView();
+    }
+  });
+
+  root.querySelector('#form-register')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    ui.authError = '';
+    try {
+      const acc = await registerAccount({
+        name: root.querySelector('#reg-name').value,
+        identifier: root.querySelector('#reg-id').value,
+        password: root.querySelector('#reg-pw').value,
+        confirmPassword: root.querySelector('#reg-pw2').value,
+      });
+      ui.accountTab = 'history';
+      showToast(`Đăng ký thành công! Chào ${acc.name}.`, 'success');
+      refreshChrome();
+      renderAccountView();
+    } catch (err) {
+      ui.authError = err.message || 'Đăng ký chưa thành công.';
+      renderAccountView();
+    }
+  });
+
+  root.querySelector('#form-forgot')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    ui.authError = '';
+    try {
+      const acc = await resetDemoPassword({
+        identifier: root.querySelector('#fg-id').value,
+        newPassword: root.querySelector('#fg-pw').value,
+        confirmPassword: root.querySelector('#fg-pw2').value,
+      });
+      ui.authTab = 'login';
+      showToast(`Đã đặt lại mật khẩu cho ${acc.name}. Bạn hãy đăng nhập lại nhé!`, 'success');
+      renderAccountView();
+    } catch (err) {
+      ui.authError = err.message || 'Không đặt lại được mật khẩu.';
+      renderAccountView();
+    }
+  });
+
+  root.querySelectorAll('.demo-login-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      try {
+        const acc = loginAsDemoAccount(btn.dataset.aid);
+        ui.authError = '';
+        ui.accountTab = acc.role === 'admin' ? 'admin' : acc.role === 'owner' ? 'owner' : 'history';
+        showToast(`Đã đăng nhập mẫu: ${acc.name} (${ROLE_DEFS[acc.role]?.label})`, 'success');
+        refreshChrome();
+        renderAccountView();
+      } catch (err) {
+        showToast(err.message, 'warn');
+      }
+    });
+  });
+}
+
 function renderAccountView() {
   const root = document.getElementById('view-account');
   const s = getState();
+
+  if (s.currentRole === 'guest') {
+    renderGuestAuthView(root);
+    return;
+  }
+
+  const acc = getCurrentAccount();
   const pendingCount = s.places.filter((p) => p.status === 'pending').length;
+  const isOwnerOrAdmin = s.currentRole === 'owner' || s.currentRole === 'admin';
+  const isAdmin = s.currentRole === 'admin';
 
   const tabs = [
     { id: 'history', label: `Đã ăn (${s.history.length})` },
     { id: 'favorites', label: `Đã lưu (${s.favorites.length})` },
-    ...(s.config.featureFlags.ownerPortal ? [{ id: 'owner', label: 'Cổng Chủ quán' }] : []),
-    { id: 'admin', label: `Quản trị${pendingCount ? ` (${pendingCount})` : ''}` },
+    { id: 'profile', label: 'Hồ sơ' },
+    ...(isOwnerOrAdmin && s.config.featureFlags.ownerPortal ? [{ id: 'owner', label: 'Cổng Chủ quán' }] : []),
+    ...(isAdmin ? [{ id: 'admin', label: `Quản trị${pendingCount ? ` (${pendingCount})` : ''}` }] : []),
   ];
+
+  if (!tabs.some((t) => t.id === ui.accountTab)) {
+    ui.accountTab = 'history';
+  }
+
+  const vipExpLabel = s.vipExpiresAt && s.vipExpiresAt > Date.now()
+    ? `Hạn VIP: ${formatDateVi(s.vipExpiresAt)}`
+    : '';
+  const reviewCount = (s.reviews || []).filter((r) => r.by === s.currentUserName).length;
+  const contribCount = acc?.contributions || 0;
 
   root.innerHTML = `
     <div class="surface-card" style="margin-bottom:var(--space-4)">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-        <div>
-          <span class="badge ${ROLE_DEFS[s.currentRole].badgeClass ? 'badge-gold' : 'badge-neutral'}">${ROLE_DEFS[s.currentRole].label}</span>
-          <h1 class="section-title" style="margin-top:6px">${escapeHtml(s.currentUserName)}</h1>
-          <p class="section-sub">${escapeHtml(ROLE_DEFS[s.currentRole].desc)}</p>
+      <div class="profile-head">
+        <div class="profile-avatar" aria-hidden="true">${escapeHtml(getInitials(s.currentUserName))}</div>
+        <div class="profile-info">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="badge ${s.currentRole === 'vip' ? 'badge-gold' : s.currentRole === 'trusted' ? 'badge-fresh' : s.currentRole === 'owner' ? 'badge-blue' : s.currentRole === 'admin' ? 'badge-fav' : 'badge-neutral'}">${ROLE_DEFS[s.currentRole]?.label || s.currentRole}</span>
+            ${vipExpLabel ? `<span class="badge badge-gold tabular">${vipExpLabel}</span>` : ''}
+          </div>
+          <h1 class="section-title" style="margin-top:4px">${escapeHtml(s.currentUserName)}</h1>
+          <p class="section-sub">${escapeHtml(acc?.email || acc?.phone || '')}${acc?.email && acc?.phone ? ` · ${escapeHtml(acc.phone)}` : ''}</p>
         </div>
-        <button class="btn btn-secondary btn-sm" id="acc-switch-role" type="button">Đổi vai trò xem thử</button>
+        <button class="btn btn-danger-soft btn-sm" id="acc-logout-btn" type="button">Đăng xuất</button>
       </div>
+    </div>
+
+    <div class="stat-grid">
+      <div class="stat-card"><div class="stat-num tabular">${s.history.length}</div><div class="stat-label">Đã ăn</div></div>
+      <div class="stat-card"><div class="stat-num tabular">${s.favorites.length}</div><div class="stat-label">Đã lưu</div></div>
+      <div class="stat-card"><div class="stat-num tabular">${reviewCount}</div><div class="stat-label">Đánh giá</div></div>
+      <div class="stat-card"><div class="stat-num tabular">${contribCount}</div><div class="stat-label">Đóng góp</div></div>
     </div>
 
     <div class="subtabs">
@@ -1716,7 +2024,14 @@ function renderAccountView() {
     <div id="account-tab-body"></div>
   `;
 
-  root.querySelector('#acc-switch-role')?.addEventListener('click', openRoleSwitcherModal);
+  root.querySelector('#acc-logout-btn')?.addEventListener('click', () => {
+    logoutAccount();
+    ui.authTab = 'login';
+    ui.authError = '';
+    showToast('Đã đăng xuất — bạn đang ở chế độ Khách.');
+    refreshChrome();
+    renderAccountView();
+  });
   root.querySelectorAll('[data-atab]').forEach((b) => {
     b.addEventListener('click', () => {
       ui.accountTab = b.dataset.atab;
@@ -1726,7 +2041,87 @@ function renderAccountView() {
 
   const body = root.querySelector('#account-tab-body');
 
-  if (ui.accountTab === 'history') {
+  if (ui.accountTab === 'profile') {
+    body.innerHTML = `
+      <div class="form-grid" style="max-width:680px">
+        <div class="surface-card form-grid">
+          <h3 style="font-size:17px;font-weight:800">Thông tin cá nhân</h3>
+          <form id="form-edit-profile" class="form-grid">
+            <div class="form-grid cols-2">
+              <div class="field">
+                <label for="prof-name">Tên hiển thị *</label>
+                <input class="input" id="prof-name" required value="${escapeHtml(acc?.name || s.currentUserName)}">
+              </div>
+              <div class="field">
+                <label for="prof-phone">Số điện thoại</label>
+                <input class="input" id="prof-phone" placeholder="VD: 0912345678" value="${escapeHtml(acc?.phone || '')}">
+              </div>
+            </div>
+            <div class="field">
+              <label for="prof-note">Khẩu vị / ghi chú sở thích</label>
+              <input class="input" id="prof-note" placeholder="VD: Thích đồ nước ít béo, quán có chỗ đỗ ô tô..." value="${escapeHtml(acc?.favoriteNote || '')}">
+            </div>
+            <button class="btn btn-primary btn-sm" type="submit" style="justify-self:start">Lưu thông tin hồ sơ</button>
+          </form>
+        </div>
+
+        <div class="surface-card form-grid">
+          <h3 style="font-size:17px;font-weight:800">Đổi mật khẩu</h3>
+          <form id="form-change-pw" class="form-grid">
+            <div class="field">
+              <label for="cpw-cur">Mật khẩu hiện tại *</label>
+              <div class="pw-wrap">
+                <input class="input" id="cpw-cur" type="password" required placeholder="Tài khoản mẫu: 123456">
+                <button class="pw-toggle" data-target="cpw-cur" type="button">Hiện</button>
+              </div>
+            </div>
+            <div class="form-grid cols-2">
+              <div class="field">
+                <label for="cpw-new">Mật khẩu mới *</label>
+                <input class="input" id="cpw-new" type="password" required minlength="6" placeholder="Ít nhất 6 ký tự">
+              </div>
+              <div class="field">
+                <label for="cpw-new2">Nhập lại mật khẩu mới *</label>
+                <input class="input" id="cpw-new2" type="password" required minlength="6" placeholder="Nhập lại mật khẩu mới">
+              </div>
+            </div>
+            <button class="btn btn-secondary btn-sm" type="submit" style="justify-self:start">Cập nhật mật khẩu</button>
+          </form>
+        </div>
+      </div>`;
+
+    bindPasswordToggles(body);
+    body.querySelector('#form-edit-profile')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      try {
+        updateAccountProfile({
+          name: body.querySelector('#prof-name').value,
+          phone: body.querySelector('#prof-phone').value,
+          favoriteNote: body.querySelector('#prof-note').value,
+        });
+        showToast('Đã lưu thông tin hồ sơ!', 'success');
+        refreshChrome();
+        renderAccountView();
+      } catch (err) {
+        showToast(err.message, 'warn');
+      }
+    });
+
+    body.querySelector('#form-change-pw')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await changeAccountPassword({
+          currentPassword: body.querySelector('#cpw-cur').value,
+          newPassword: body.querySelector('#cpw-new').value,
+          confirmPassword: body.querySelector('#cpw-new2').value,
+        });
+        showToast('Đã đổi mật khẩu thành công!', 'success');
+        body.querySelector('#form-change-pw').reset();
+      } catch (err) {
+        showToast(err.message, 'warn');
+      }
+    });
+  } else if (ui.accountTab === 'history') {
     if (!s.history.length) {
       body.innerHTML = `<div class="empty-state"><h3>Chưa có lịch sử đi ăn</h3><p>Mỗi lần bấm "Chốt đi!" hoặc "Đã ăn", hệ thống sẽ ghi lại để chống gợi ý trùng.</p></div>`;
       return;
@@ -1972,6 +2367,8 @@ function renderAccountView() {
             const u = st.users.find((x) => x.id === b.dataset.uid);
             if (u) {
               u.role = u.role === 'trusted' ? 'member' : 'trusted';
+              const acc = st.accounts.find((a) => a.id === u.id);
+              if (acc && acc.role !== 'admin') acc.role = u.role;
               addAudit(`${u.role === 'trusted' ? 'Cấp' : 'Gỡ'} quyền Thổ địa cho ${u.name}`);
             }
           });
@@ -2097,15 +2494,23 @@ function switchView(view) {
 function refreshChrome() {
   const s = getState();
   const area = getCurrentArea();
-  const role = ROLE_DEFS[s.currentRole] || ROLE_DEFS.member;
+  const role = ROLE_DEFS[s.currentRole] || ROLE_DEFS.guest;
   document.getElementById('current-area-label').textContent = area.ward;
   const chip = document.getElementById('btn-role-chip');
-  chip.className = `role-chip ${role.badgeClass}`;
-  document.getElementById('role-chip-label').textContent = role.label;
+  chip.className = `role-chip ${s.currentRole === 'guest' ? '' : role.badgeClass}`;
+  const label = document.getElementById('role-chip-label');
+  if (s.currentRole === 'guest') {
+    label.textContent = 'Đăng nhập';
+    chip.title = 'Đăng nhập hoặc đăng ký tài khoản';
+  } else {
+    const shortName = s.currentUserName.trim().split(/\s+/).slice(-2).join(' ');
+    label.textContent = `${shortName} · ${role.label}`;
+    chip.title = 'Mở hồ sơ tài khoản';
+  }
 
   const pending = s.places.filter((p) => p.status === 'pending').length;
   const badge = document.getElementById('admin-pending-badge');
-  if (pending > 0) {
+  if (s.currentRole === 'admin' && pending > 0) {
     badge.style.display = 'grid';
     badge.textContent = String(pending);
   } else {
@@ -2118,7 +2523,13 @@ function init() {
     b.addEventListener('click', () => switchView(b.dataset.nav));
   });
   document.getElementById('btn-area-picker')?.addEventListener('click', openAreaModal);
-  document.getElementById('btn-role-chip')?.addEventListener('click', openRoleSwitcherModal);
+  document.getElementById('btn-role-chip')?.addEventListener('click', () => {
+    if (getState().currentRole === 'guest') {
+      ui.authTab = 'login';
+      ui.authError = '';
+    }
+    switchView('account');
+  });
   document.getElementById('modal-backdrop')?.addEventListener('click', (e) => {
     if (e.target.id === 'modal-backdrop') closeModal();
   });

@@ -1332,3 +1332,143 @@
   margin-top: var(--space-6);
   line-height: 1.5;
 }
+
+/* Auth & Account Center */
+.auth-shell {
+  max-width: 500px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  background: var(--bg-surface-warm);
+  padding: 5px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  margin-bottom: var(--space-4);
+}
+
+.auth-tab {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink-secondary);
+  transition: all var(--transition);
+}
+
+.auth-tab.active {
+  background: var(--bg-surface);
+  color: var(--brand);
+  box-shadow: var(--shadow-xs);
+}
+
+.auth-error {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid #F2B8B2;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pw-wrap {
+  position: relative;
+}
+
+.pw-wrap .input {
+  padding-right: 60px;
+}
+
+.pw-toggle {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+}
+
+.pw-toggle:hover {
+  color: var(--brand);
+  background: var(--bg-surface-warm);
+}
+
+.auth-benefits {
+  margin: 0;
+  padding: 12px 14px;
+  list-style: none;
+  background: var(--bg-surface-warm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.auth-benefits li::before {
+  content: "✓";
+  color: var(--jade);
+  font-weight: 800;
+  margin-right: 8px;
+}
+
+.demo-acc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+@media (min-width: 520px) {
+  .demo-acc-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.profile-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.profile-avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #E25B33, #C53F1C);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  font-weight: 800;
+  flex-shrink: 0;
+  box-shadow: var(--shadow-xs);
+}
+
+.profile-info {
+  flex: 1;
+  min-width: 180px;
+}
+
+.auth-link-btn {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--brand);
+  padding: 0;
+}
+
+.auth-link-btn:hover {
+  text-decoration: underline;
+}

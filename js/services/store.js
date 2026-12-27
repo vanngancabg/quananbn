@@ -2,7 +2,94 @@ import { DEFAULT_CONFIG, FOOD_TYPES } from '../config.js';
 import { SEED_PLACES, SEED_USERS, SEED_AUDIT_LOG } from '../data/seed-places.js';
 
 const STORAGE_KEY = 'angihomnay_state_v1';
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
+
+/**
+ * Tài khoản mẫu (mật khẩu mặc định: 123456) để chủ web kiểm thử đủ 5 vai trò.
+ * Mật khẩu được lưu dưới dạng SHA-256 kèm salt (seedHash = sha256(salt + ':123456')).
+ */
+export const DEMO_ACCOUNTS_SEED = [
+  {
+    id: 'u-3',
+    name: 'Lê Minh Tuấn',
+    email: 'thanhvien@angihomnay.vn',
+    phone: '0912000001',
+    role: 'member',
+    salt: 'demo-mem',
+    passwordHash: 'f315b19f89ea87ae6ac878a955dd4c99f9359d2b5b2d8eb083265e3f668123bf',
+    favoriteNote: 'Thích phở bò, bún cá buổi sáng',
+    contributions: 2,
+    isDemo: true,
+  },
+  {
+    id: 'u-1',
+    name: 'Nguyễn Hải Đăng',
+    email: 'thodia@angihomnay.vn',
+    phone: '0912000002',
+    role: 'trusted',
+    salt: 'demo-tru',
+    passwordHash: 'ee33154bee1944db95403e7f36af1cfc4118e8123a9b1302ac8b3f20552e066b',
+    favoriteNote: 'Sành quán sáng & ăn đêm phường Bắc Giang',
+    contributions: 14,
+    isDemo: true,
+  },
+  {
+    id: 'u-2',
+    name: 'Trần Thu Hà',
+    email: 'vip@angihomnay.vn',
+    phone: '0912000003',
+    role: 'vip',
+    salt: 'demo-vip',
+    passwordHash: '28dbf6eab99d41bb39c98fceba880947a29491824734b5ac86c1e64e8d511bac',
+    favoriteNote: 'Ưa quán có điều hòa, chỗ đỗ ô tô',
+    contributions: 5,
+    vipExpiresAtOffsetDays: 30,
+    isDemo: true,
+  },
+  {
+    id: 'u-4',
+    name: 'Phạm Quốc Bảo',
+    email: 'chuquan@angihomnay.vn',
+    phone: '0912000004',
+    role: 'owner',
+    salt: 'demo-own',
+    passwordHash: 'afb2c98022a89171c0373714d1d1a9e6e08cc1ae2fbe5a9031bcde857a21e52a',
+    favoriteNote: 'Chủ quán Phở Bò Gia Truyền Hùng Vương',
+    contributions: 3,
+    isDemo: true,
+  },
+  {
+    id: 'u-admin',
+    name: 'Admin Bắc Giang',
+    email: 'admin@angihomnay.vn',
+    phone: '0912000099',
+    role: 'admin',
+    salt: 'demo-adm',
+    passwordHash: '005a49193e2fe90590397a9502789aab521357e4cfb7d5ca54b455a528a85ad3',
+    favoriteNote: 'Quản trị hệ thống Ăn gì hôm nay',
+    contributions: 8,
+    isDemo: true,
+  },
+];
+
+function hydrateSeedAccounts() {
+  const now = Date.now();
+  return DEMO_ACCOUNTS_SEED.map((a) => ({
+    id: a.id,
+    name: a.name,
+    email: a.email,
+    phone: a.phone,
+    role: a.role,
+    salt: a.salt,
+    passwordHash: a.passwordHash,
+    favoriteNote: a.favoriteNote,
+    contributions: a.contributions,
+    vipExpiresAt: a.vipExpiresAtOffsetDays ? now + a.vipExpiresAtOffsetDays * 86400000 : null,
+    ownerUpgraded: false,
+    createdAt: now - 15 * 86400000,
+    isDemo: true,
+  }));
+}
 
 /**
  * Store lớp trừu tượng lưu trữ dữ liệu.
@@ -15,23 +102,50 @@ function buildInitialState() {
     schemaVersion: SCHEMA_VERSION,
     config: structuredClone(DEFAULT_CONFIG),
     currentAreaId: DEFAULT_CONFIG.defaultAreaId,
-    currentRole: 'member',
-    currentUserName: 'Bạn (Thành viên)',
+    // Ban đầu người vào web luôn ở trạng thái Khách
+    currentUserId: null,
+    currentRole: 'guest',
+    currentUserName: 'Khách',
     vipExpiresAt: null,
     ownerUpgraded: false,
     ownerPlaceId: 'p-sang-1',
     customFoodTypes: [], // [{ id, label, venueType: 'food'|'drink' }]
     places: structuredClone(SEED_PLACES),
-    history: [
-      { placeId: 'p-sang-1', ateAt: twoDaysAgo, note: 'Ăn sáng với vợ (dữ liệu mẫu)' },
-    ],
-    favorites: ['p-nuoc-1', 'p-trua-3'],
+    history: [],
+    favorites: [],
+    userData: {
+      'u-3': {
+        history: [{ placeId: 'p-sang-1', ateAt: twoDaysAgo, note: 'Ăn sáng với vợ (dữ liệu mẫu)' }],
+        favorites: ['p-nuoc-1', 'p-trua-3'],
+      },
+      'u-2': {
+        history: [{ placeId: 'p-trua-3', ateAt: twoDaysAgo, note: 'Ăn trưa gia đình (dữ liệu mẫu)' }],
+        favorites: ['p-toi-5', 'p-nuoc-1'],
+      },
+    },
     reviews: [],
     reports: [],
     areaRequests: [],
+    accounts: hydrateSeedAccounts(),
     users: structuredClone(SEED_USERS),
     auditLog: structuredClone(SEED_AUDIT_LOG),
   };
+}
+
+export function saveActiveUserPersonalData(st) {
+  if (!st.currentUserId) return;
+  if (!st.userData) st.userData = {};
+  st.userData[st.currentUserId] = {
+    history: Array.isArray(st.history) ? [...st.history] : [],
+    favorites: Array.isArray(st.favorites) ? [...st.favorites] : [],
+  };
+}
+
+export function loadUserPersonalData(st, userId) {
+  if (!st.userData) st.userData = {};
+  const bucket = st.userData[userId];
+  st.history = bucket ? [...bucket.history] : [];
+  st.favorites = bucket ? [...bucket.favorites] : [];
 }
 
 function inferFoodTypes(place) {
@@ -81,6 +195,16 @@ function migrateState(merged) {
     changed = true;
   }
 
+  if (!Array.isArray(merged.accounts) || !merged.accounts.length) {
+    merged.accounts = hydrateSeedAccounts();
+    changed = true;
+  }
+
+  if (!merged.userData || typeof merged.userData !== 'object') {
+    merged.userData = {};
+    changed = true;
+  }
+
   merged.places = (merged.places || []).map((p) => {
     const seed = seedById.get(p.id);
     let next = { ...p };
@@ -92,7 +216,7 @@ function migrateState(merged) {
       next.foodTypes = next.foodTypes.map((id) => (id === 'tra-nuoc' ? 'tra-sua' : id));
       changed = true;
     }
-    if ((merged.schemaVersion || 1) < SCHEMA_VERSION && seed) {
+    if ((merged.schemaVersion || 1) < 4 && seed) {
       next.slots = [...seed.slots];
       next.openHour = seed.openHour;
       next.closeHour = seed.closeHour;
@@ -118,6 +242,15 @@ function migrateState(merged) {
         merged.places.push(structuredClone(sp));
       }
     });
+    // Đảm bảo bản v5 trở lên: người chưa đăng nhập thật luôn về trạng thái Khách
+    if (!merged.currentUserId) {
+      merged.currentRole = 'guest';
+      merged.currentUserName = 'Khách';
+      merged.vipExpiresAt = null;
+      merged.ownerUpgraded = false;
+      merged.history = [];
+      merged.favorites = [];
+    }
     merged.schemaVersion = SCHEMA_VERSION;
     changed = true;
   }
@@ -162,6 +295,7 @@ function loadState() {
 
 function persist() {
   try {
+    saveActiveUserPersonalData(state);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     lastPersistOk = true;
   } catch {
@@ -177,6 +311,11 @@ export function wasLastSaveOk() {
 
 export function getState() {
   return state;
+}
+
+export function getCurrentAccount() {
+  if (!state.currentUserId) return null;
+  return (state.accounts || []).find((a) => a.id === state.currentUserId) || null;
 }
 
 export function getAllFoodTypes(venueType) {
@@ -291,7 +430,7 @@ export function importBackupJson(jsonText) {
   }
   if (Array.isArray(d.customFoodTypes)) state.customFoodTypes = d.customFoodTypes;
   state.places = d.places;
-  state.schemaVersion = 1;
+  state.schemaVersion = 3;
   migrateState(state);
   if (d.config) state.config = { ...state.config, ...d.config };
   if (Array.isArray(d.users)) state.users = d.users;
