@@ -1,4 +1,4 @@
-import { formatPriceRange, getReturnRate, isPlaceOpenNow } from './picker.js';
+import { formatOpenHours, getReturnRate, isPlaceOpenNow } from './picker.js';
 
 export function renderSwipeDeck(container, places, handlers) {
   if (!places.length) {
@@ -56,21 +56,25 @@ export function renderSwipeDeck(container, places, handlers) {
                 <span class="media-pill">${index + 1}/${places.length}</span>
               </div>
             </div>
-            <div class="place-body">
-              <div>
-                <h3 class="place-title">${current.name}</h3>
-                <div class="place-meta tabular" style="margin-top:4px">
-                  <span>${current.street}</span>
-                  <span>• ${current.distanceKm} km</span>
-                  <span>• ${formatPriceRange(current)}</span>
-                  ${rr ? `<span>• ${rr.pct}% muốn quay lại</span>` : ''}
+            <div class="place-body place-body-compact">
+              <h3 class="place-title">${current.name}</h3>
+              <div class="place-basic-list">
+                <div class="place-basic-item">
+                  <span class="place-basic-label">Giờ mở</span>
+                  <span class="place-basic-value tabular">${formatOpenHours(current)}</span>
+                </div>
+                <div class="place-basic-item">
+                  <span class="place-basic-label">${current.venueType === 'drink' ? 'Đồ uống' : 'Món chính'}</span>
+                  <span class="place-basic-value">${current.cuisine || 'Đang cập nhật'}</span>
+                </div>
+                <div class="place-basic-item">
+                  <span class="place-basic-label">Quay lại</span>
+                  <span class="place-basic-value tabular ${rr && rr.pct >= 80 ? 'is-good' : ''}">${rr ? `${rr.pct}% muốn quay lại` : 'Chưa có đánh giá'}</span>
                 </div>
               </div>
-              <div class="place-reason">${current.reason}</div>
-              <div class="place-tags">
-                ${current.tags.includes('do-o-to') ? '<span class="badge badge-fresh">Đỗ ô tô được</span>' : ''}
-                ${current.verified ? '<span class="badge badge-gold">Đã kiểm chứng</span>' : ''}
-                ${current.voucher ? '<span class="badge badge-gold">Có ưu đãi VIP</span>' : ''}
+              <div class="place-card-foot">
+                <span class="place-comment-count">Bấm để xem ảnh &amp; bình luận</span>
+                <button type="button" class="auth-link-btn" id="btn-swipe-detail" style="font-size:12.5px">Xem chi tiết ›</button>
               </div>
             </div>
           </div>
@@ -128,8 +132,14 @@ export function renderSwipeDeck(container, places, handlers) {
     container.querySelector('#btn-swipe-skip')?.addEventListener('click', () => commit('left'));
     container.querySelector('#btn-swipe-ate')?.addEventListener('click', () => commit('ate'));
     container.querySelector('#btn-swipe-go')?.addEventListener('click', () => commit('right'));
+    container.querySelector('#btn-swipe-detail')?.addEventListener('pointerdown', (e) => e.stopPropagation());
+    container.querySelector('#btn-swipe-detail')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      handlers.onDetail?.(current);
+    });
 
     const onDown = (e) => {
+      if (e.target.closest('button')) return;
       dragging = true;
       startX = e.clientX ?? e.touches?.[0]?.clientX ?? 0;
       dx = 0;

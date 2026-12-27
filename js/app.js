@@ -38,9 +38,11 @@ import {
 import {
   filterPlaces,
   formatHour,
+  formatOpenHours,
   formatPriceRange,
   getMapsUrl,
   getPlaceFreshStatus,
+  getPlaceReviewSummary,
   getReturnRate,
   isPlaceOpenNow,
   parseTimeToHour,
@@ -225,13 +227,15 @@ function choosePlace(place) {
     <div style="display:flex;flex-direction:column;gap:8px">
       <a class="btn btn-primary btn-block" href="${getMapsUrl(place)}" target="_blank" rel="noopener noreferrer">${hasExactPin ? 'Mở Google Maps tới đúng vị trí ghim' : 'Mở Google Maps chỉ đường'}</a>
       ${place.phone ? `<a class="btn btn-jade btn-block" href="tel:${escapeHtml(String(place.phone).replace(/[^\d+]/g, ''))}">Gọi liên hệ quán (${escapeHtml(place.phone)})</a>` : ''}
+      <button class="btn btn-secondary btn-block" type="button" id="modal-open-detail">Xem chi tiết &amp; bình luận quán</button>
       <button class="btn btn-secondary btn-block" type="button" id="modal-open-review">Ăn xong rồi? Đánh giá 3 câu nhanh</button>
     </div>
     ${getState().currentRole === 'guest'
       ? '<p style="font-size:12px;color:var(--ink-muted);margin-top:10px;text-align:center">Đăng nhập tài khoản để tự động lưu lịch sử chống ăn lặp lại.</p>'
       : '<p style="font-size:12px;color:var(--jade);margin-top:10px;text-align:center">Đã lưu vào lịch sử để lần sau ưu tiên quán mới hơn.</p>'}
   `);
-  document.getElementById('modal-open-review')?.addEventListener('click', () => openReviewModal(place));
+  document.getElementById('modal-open-detail')?.addEventListener('click', () => openPlaceDetailModal(place));
+  document.getElementById('modal-open-review')?.addEventListener('click', () => openReviewModal(place, { returnToDetail: true }));
   refreshChrome();
 }
 
@@ -273,7 +277,22 @@ function toggleFavorite(place) {
   renderActiveView();
 }
 
-function openReviewModal(place) {
+function adjustReturnStat(target, oldVal, newVal) {
+  if (!target) return;
+  if (!target.stats) target.stats = { views: 0, goClicks: 0, returnYes: 0, returnMaybe: 0, returnNo: 0 };
+  const mapKey = (v) => (v === 'yes' ? 'returnYes' : v === 'maybe' ? 'returnMaybe' : v === 'no' ? 'returnNo' : null);
+  const oldKey = mapKey(oldVal);
+  const newKey = mapKey(newVal);
+  if (oldKey && oldKey !== newKey) {
+    target.stats[oldKey] = Math.max(0, (target.stats[oldKey] || 0) - 1);
+  }
+  if (newKey && newKey !== oldKey) {
+    target.stats[newKey] = (target.stats[newKey] || 0) + 1;
+  }
+}
+
+function openReviewModal(place, { returnToDetail = false } = {}) {
+  if (!requireLogin('Đăng nhập tài khoản để gửi đánh giá cho quán!')) return;
   let willReturn = 'yes';
   let priceFeel = 'dung-gia';
   let parkingFeel = 'de-do';
@@ -313,7 +332,7 @@ function openReviewModal(place) {
       </div>
       <div class="field">
         <label for="rev-note">Ghi chú ngắn (không bắt buộc)</label>
-        <input class="input" id="rev-note" placeholder="VD: Nước dùng đậm, đi trước 7h30 không phải chờ">
+        <input class="input" id="rev-note" maxlength="400" placeholder="VD: Nước dùng đậm, đi trước 7h30 không phải chờ">
       </div>
       <button class="btn btn-primary btn-block" type="button" id="rev-submit">Gửi đánh giá thực dụng</button>
     </div>
@@ -335,26 +354,30 @@ function openReviewModal(place) {
     const note = document.getElementById('rev-note').value.trim();
     updateState((s) => {
       const target = s.places.find((p) => p.id === place.id);
-      if (target) {
-        if (willReturn === 'yes') target.stats.returnYes += 1;
-        if (willReturn === 'maybe') target.stats.returnMaybe += 1;
-        if (willReturn === 'no') target.stats.returnNo += 1;
-      }
+      adjustReturnStat(target, null, willReturn);
       s.reviews.unshift({
         id: 'rev-' + Date.now(),
         placeId: place.id,
         placeName: place.name,
+        userId: s.currentUserId,
+        userRole: s.currentRole,
         willReturn,
         priceFeel,
         parkingFeel,
         note,
+        comment: note,
         by: s.currentUserName,
         at: Date.now(),
       });
     });
-    closeModal();
     showToast('Cảm ơn bạn đã góp đánh giá thật cho cộng đồng!', 'success');
     renderActiveView();
+    if (returnToDetail) {
+      const fresh = getState().places.find((p) => p.id === place.id) || place;
+      openPlaceDetailModal(fresh);
+    } else {
+      closeModal();
+    }
   });
 }
 
@@ -596,75 +619,510 @@ function openVipCheckoutModal(plan, kind = 'vip') {
   });
 }
 
+function getPlaceGalleryItems(place) {
+  if (place.coverImage) {
+    return [
+      { src: place.coverImage, label: 'Ảnh bìa' },
+      ...(place.venueImage ? [{ src: place.venueImage, label: 'Ảnh quán' }] : []),
+    ];
+  }
+  return (Array.isArray(place.images) && place.images.length ? place.images : [place.image]).map(
+    (src, i) => ({ src, label: i === 0 ? 'Ảnh bìa' : 'Ảnh quán' })
+  );
+}
+
+function getMainDishText(place, customFoodTypes = []) {
+  if (place.cuisine && String(place.cuisine).trim()) return String(place.cuisine).trim();
+  const labels = (place.foodTypes || []).map((ft) => getFoodTypeLabel(ft, customFoodTypes)).filter(Boolean);
+  return labels.length ? labels.join(', ') : (place.venueType === 'drink' ? 'Đồ uống' : 'Món ăn');
+}
+
+function renderStarsText(rating) {
+  const n = Math.max(0, Math.min(5, Math.round(Number(rating) || 0)));
+  return '★'.repeat(n) + '☆'.repeat(5 - n);
+}
+
+function renderRoleBadge(role) {
+  if (role === 'trusted') return '<span class="badge badge-fresh">Thổ địa</span>';
+  if (role === 'vip') return '<span class="badge badge-gold">VIP</span>';
+  if (role === 'owner') return '<span class="badge badge-blue">Chủ quán</span>';
+  if (role === 'admin') return '<span class="badge badge-fav">Admin</span>';
+  return '';
+}
+
+function getPriceFeelLabel(val) {
+  if (val === 'hoi-re') return 'Hợp lý / Rẻ';
+  if (val === 'tang-gia') return 'Hơi cao';
+  if (val === 'dung-gia') return 'Đúng giá';
+  return '';
+}
+
+function getParkingFeelLabel(val) {
+  if (val === 'de-do') return 'Dễ đỗ xe';
+  if (val === 'hoi-chat') return 'Hơi chật';
+  if (val === 'dong-gio-cao') return 'Đông giờ cao điểm';
+  return '';
+}
+
+const STAR_LABELS = {
+  1: 'Tệ',
+  2: 'Chưa ưng',
+  3: 'Ổn áp',
+  4: 'Ngon',
+  5: 'Rất ngon',
+};
+
 function renderPlaceCard(place, { hero = false } = {}) {
   const s = getState();
   const days = getAntiRepeatDays(ui.filters.customDays);
   const open = isPlaceOpenNow(place);
   const fresh = getPlaceFreshStatus(place.id, days);
   const rr = getReturnRate(place);
-  const fav = s.favorites.includes(place.id);
-  const vip = isVipActive();
-
-  const photoCount = Array.isArray(place.images) && place.images.length ? place.images.length : 1;
-  const hasExactPin = Boolean(place.location?.mapsUrl || Number.isFinite(place.location?.lat));
+  const revSum = getPlaceReviewSummary(s.reviews, place.id);
+  const mainDish = getMainDishText(place, s.customFoodTypes);
+  const hoursText = formatOpenHours(place);
+  const returnText = rr ? `${rr.pct}% muốn quay lại` : 'Chưa có lượt đánh giá';
 
   return `
-    <article class="place-card ${hero ? 'hero-pick' : ''}">
+    <article class="place-card is-clickable ${hero ? 'hero-pick' : ''}" data-open-detail="${place.id}" role="button" tabindex="0" aria-label="Xem chi tiết ${escapeHtml(place.name)}">
       <div class="place-media">
         <img src="${place.image}" alt="${escapeHtml(place.name)}" loading="lazy">
         <div class="place-media-top">
           <span class="media-pill ${open ? 'open' : 'closed'}">${open ? 'Đang mở' : `Mở ${formatHour(place.openHour)}`}</span>
           <span class="media-pill ${fresh.key === 'never' ? 'fresh' : ''}">${escapeHtml(fresh.label)}</span>
         </div>
-        ${photoCount > 1 || hasExactPin ? `
-          <div class="place-media-bottom">
-            ${hasExactPin ? '<span class="media-pill fresh">Đã ghim Maps</span>' : ''}
-            ${photoCount > 1 ? `<span class="media-pill">${photoCount} ảnh</span>` : ''}
-          </div>` : ''}
       </div>
-      <div class="place-body">
-        <div>
+      <div class="place-body place-body-compact">
+        <div class="place-title-row">
           <h3 class="place-title">${escapeHtml(place.name)}</h3>
-          <div class="place-meta tabular" style="margin-top:4px">
-            <span>${escapeHtml(place.street)}</span>
-            <span>• ${place.distanceKm} km</span>
-            <span>• ${formatPriceRange(place)}</span>
-            ${rr ? `<span>• ${rr.pct}% muốn quay lại (${rr.total})</span>` : ''}
+          ${revSum.avg !== null ? `<span class="place-star-pill tabular" title="Điểm trung bình ${revSum.avg}/5">★ ${revSum.avg.toFixed(1)}</span>` : ''}
+        </div>
+        <div class="place-basic-list">
+          <div class="place-basic-item">
+            <span class="place-basic-label">Giờ mở</span>
+            <span class="place-basic-value tabular">${escapeHtml(hoursText)}</span>
+          </div>
+          <div class="place-basic-item">
+            <span class="place-basic-label">${place.venueType === 'drink' ? 'Đồ uống' : 'Món chính'}</span>
+            <span class="place-basic-value">${escapeHtml(mainDish)}</span>
+          </div>
+          <div class="place-basic-item">
+            <span class="place-basic-label">Quay lại</span>
+            <span class="place-basic-value tabular ${rr && rr.pct >= 80 ? 'is-good' : ''}">${escapeHtml(returnText)}${rr ? ` <small>(${rr.total})</small>` : ''}</span>
           </div>
         </div>
-        <div class="place-reason">${escapeHtml(place.reason)}</div>
-        ${place.voucher ? `<div class="place-voucher">${vip ? 'Ưu đãi VIP:' : 'Có ưu đãi VIP:'} ${escapeHtml(place.voucher)}</div>` : ''}
-        <div class="place-tags">
-          ${(place.venueType === 'drink') ? '<span class="badge badge-drink">Quán nước</span>' : ''}
-          ${(place.foodTypes || []).map((ft) => `<span class="badge ${place.venueType === 'drink' ? 'badge-drink' : 'badge-food'}">${escapeHtml(getFoodTypeLabel(ft, s.customFoodTypes))}</span>`).join('')}
-          ${place.verified ? '<span class="badge badge-gold">Đã kiểm chứng</span>' : ''}
-          ${place.tags.includes('do-o-to') ? '<span class="badge badge-fresh">Đỗ ô tô</span>' : ''}
-          ${place.tags.includes('dieu-hoa') ? '<span class="badge badge-blue">Điều hòa</span>' : ''}
-          ${place.isSample ? '<span class="badge badge-neutral">Mẫu</span>' : ''}
-        </div>
-        <div class="place-actions">
-          <button class="btn btn-primary btn-sm" data-act="go" data-id="${place.id}" type="button">Chốt đi!</button>
-          <button class="btn btn-secondary btn-sm" data-act="ate" data-id="${place.id}" type="button">Đã ăn</button>
-          <button class="btn btn-secondary btn-sm" data-act="fav" data-id="${place.id}" type="button" aria-label="Lưu quán">${fav ? '♥ Đã lưu' : '♡ Lưu'}</button>
-          <button class="btn btn-secondary btn-sm" data-act="review" data-id="${place.id}" type="button">Đánh giá</button>
-          <button class="btn btn-secondary btn-sm" data-act="report" data-id="${place.id}" type="button" title="Báo quán nghỉ / đổi giờ">Báo sai</button>
+        <div class="place-card-foot">
+          <span class="place-comment-count tabular">${revSum.count ? `${revSum.count} bình luận` : 'Chưa có bình luận'}</span>
+          <span class="place-detail-link">Xem chi tiết ›</span>
         </div>
       </div>
     </article>`;
 }
 
+function renderDetailReviewsSection(container, placeId, uiState = { editingId: null, rating: 5, willReturn: 'yes' }) {
+  const s = getState();
+  const place = s.places.find((p) => p.id === placeId);
+  if (!place || !container) return;
+
+  const isGuest = s.currentRole === 'guest';
+  const isAdmin = s.currentRole === 'admin';
+  const placeReviews = (s.reviews || [])
+    .filter((r) => r.placeId === placeId)
+    .sort((a, b) => (b.at || 0) - (a.at || 0));
+  const summary = getPlaceReviewSummary(s.reviews, placeId);
+
+  const editingRev = uiState.editingId
+    ? placeReviews.find((r) => r.id === uiState.editingId)
+    : null;
+
+  const selectedRating = editingRev ? (Number(editingRev.rating) || uiState.rating || 5) : (uiState.rating || 5);
+  const selectedReturn = editingRev ? (editingRev.willReturn || '') : (uiState.willReturn ?? 'yes');
+  const draftComment = editingRev ? (editingRev.comment || editingRev.note || '') : '';
+
+  container.innerHTML = `
+    <div class="review-section-head">
+      <div>
+        <h4 class="review-section-title">Đánh giá &amp; bình luận (${summary.count})</h4>
+        <p class="review-section-sub">
+          ${summary.avg !== null
+            ? `<strong class="tabular" style="color:var(--gold-dark,#a66a00)">★ ${summary.avg.toFixed(1)}/5</strong> từ ${summary.ratedCount} lượt chấm sao`
+            : 'Hãy là người đầu tiên chia sẻ cảm nhận thật về quán này'}
+        </p>
+      </div>
+    </div>
+
+    ${isGuest
+      ? `
+      <div class="review-login-prompt">
+        <div>
+          <strong>Bạn đã ăn ở đây?</strong>
+          <p>Đăng nhập tài khoản để chấm sao, để lại bình luận và giúp cộng đồng chọn quán chuẩn hơn.</p>
+        </div>
+        <button class="btn btn-primary btn-sm" type="button" id="rev-login-btn">Đăng nhập để bình luận</button>
+      </div>`
+      : `
+      <div class="review-composer">
+        <div class="review-composer-head">
+          <span>${editingRev ? 'Đang sửa bình luận của bạn' : `Bình luận dưới tên <strong>${escapeHtml(s.currentUserName)}</strong>`}</span>
+          ${editingRev ? '<button class="auth-link-btn" type="button" id="rev-cancel-edit">Hủy sửa</button>' : ''}
+        </div>
+        <div class="star-picker-row">
+          <div class="star-picker" role="radiogroup" aria-label="Chọn số sao">
+            ${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="star-btn ${n <= selectedRating ? 'on' : ''}" data-star="${n}" aria-label="${n} sao">★</button>`).join('')}
+          </div>
+          <span class="star-label" id="rev-star-label">${selectedRating}/5 · ${STAR_LABELS[selectedRating]}</span>
+        </div>
+        <div class="review-return-row">
+          <span class="review-return-label">Muốn quay lại?</span>
+          <div class="choice-row" style="gap:6px">
+            <button type="button" class="choice-pill ${selectedReturn === 'yes' ? 'active' : ''}" data-rev-ret="yes" style="padding:5px 10px;font-size:12px">Có, ngon</button>
+            <button type="button" class="choice-pill ${selectedReturn === 'maybe' ? 'active' : ''}" data-rev-ret="maybe" style="padding:5px 10px;font-size:12px">Phân vân</button>
+            <button type="button" class="choice-pill ${selectedReturn === 'no' ? 'active' : ''}" data-rev-ret="no" style="padding:5px 10px;font-size:12px">Không</button>
+          </div>
+        </div>
+        <textarea class="textarea" id="detail-rev-text" maxlength="400" rows="3" placeholder="Chia sẻ vị món, độ đông, chỗ đỗ xe, mức giá thực tế...">${escapeHtml(draftComment)}</textarea>
+        <div class="review-composer-foot">
+          <span class="char-counter tabular" id="detail-rev-count">${draftComment.length}/400</span>
+          <button class="btn btn-primary btn-sm" type="button" id="detail-rev-submit">${editingRev ? 'Lưu chỉnh sửa' : 'Gửi bình luận'}</button>
+        </div>
+      </div>`}
+
+    <div class="review-list">
+      ${placeReviews.length
+        ? placeReviews.map((r) => {
+            const isOwn = !isGuest && ((r.userId && r.userId === s.currentUserId) || (!r.userId && r.by === s.currentUserName));
+            const canDelete = isOwn || isAdmin;
+            const bodyText = (r.comment ?? r.note ?? '').trim();
+            const retLabel = r.willReturn === 'yes' ? 'Muốn quay lại' : r.willReturn === 'maybe' ? 'Phân vân' : r.willReturn === 'no' ? 'Không quay lại' : '';
+            const priceLabel = getPriceFeelLabel(r.priceFeel);
+            const parkLabel = getParkingFeelLabel(r.parkingFeel);
+            return `
+              <div class="review-item">
+                <div class="review-item-head">
+                  <div class="review-avatar" aria-hidden="true">${escapeHtml(getInitials(r.by || 'U'))}</div>
+                  <div class="review-author-meta">
+                    <div class="review-author-line">
+                      <strong>${escapeHtml(r.by || 'Thành viên')}</strong>
+                      ${renderRoleBadge(r.userRole)}
+                      ${isOwn ? '<span class="badge badge-neutral">Bạn</span>' : ''}
+                    </div>
+                    <div class="review-date-line tabular">
+                      ${r.rating ? `<span class="review-stars" aria-label="${r.rating} trên 5 sao">${renderStarsText(r.rating)}</span> · ` : ''}
+                      <span>${formatDateVi(r.at)}</span>
+                      ${r.updatedAt ? ' <span>(đã sửa)</span>' : ''}
+                    </div>
+                  </div>
+                </div>
+                ${retLabel || priceLabel || parkLabel ? `
+                  <div class="review-chips">
+                    ${retLabel ? `<span class="badge ${r.willReturn === 'yes' ? 'badge-fresh' : r.willReturn === 'no' ? 'badge-fav' : 'badge-neutral'}">${retLabel}</span>` : ''}
+                    ${priceLabel ? `<span class="badge badge-neutral">${priceLabel}</span>` : ''}
+                    ${parkLabel ? `<span class="badge badge-neutral">${parkLabel}</span>` : ''}
+                  </div>` : ''}
+                ${bodyText ? `<p class="review-body">${escapeHtml(bodyText)}</p>` : ''}
+                ${isOwn || canDelete ? `
+                  <div class="review-item-actions">
+                    ${isOwn ? `<button type="button" class="auth-link-btn" data-rev-edit="${r.id}">Sửa</button>` : ''}
+                    ${canDelete ? `<button type="button" class="auth-link-btn is-danger" data-rev-del="${r.id}">Xóa</button>` : ''}
+                  </div>` : ''}
+              </div>`;
+          }).join('')
+        : '<div class="review-empty">Chưa có bình luận nào cho quán này.</div>'}
+    </div>
+  `;
+
+  // Sync top metrics inside the detail modal if present
+  const updateDetailMetrics = () => {
+    const freshPlace = getState().places.find((p) => p.id === placeId);
+    if (!freshPlace) return;
+    const freshRr = getReturnRate(freshPlace);
+    const freshSum = getPlaceReviewSummary(getState().reviews, placeId);
+    const rrEl = document.getElementById('detail-metric-rr');
+    const starEl = document.getElementById('detail-header-star');
+    if (rrEl) {
+      rrEl.textContent = freshRr ? `${freshRr.pct}% (${freshRr.total})` : 'Chưa có';
+    }
+    if (starEl) {
+      if (freshSum.avg !== null) {
+        starEl.textContent = `★ ${freshSum.avg.toFixed(1)} (${freshSum.ratedCount})`;
+        starEl.hidden = false;
+      } else {
+        starEl.hidden = true;
+      }
+    }
+  };
+
+  container.querySelector('#rev-login-btn')?.addEventListener('click', () => {
+    closeModal();
+    requireLogin('Đăng nhập để chấm sao và bình luận về quán!');
+  });
+
+  if (!isGuest) {
+    let curRating = selectedRating;
+    let curReturn = selectedReturn;
+    const starBtns = container.querySelectorAll('[data-star]');
+    const starLabelEl = container.querySelector('#rev-star-label');
+    starBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        curRating = Number(btn.dataset.star);
+        uiState.rating = curRating;
+        starBtns.forEach((b) => b.classList.toggle('on', Number(b.dataset.star) <= curRating));
+        if (starLabelEl) starLabelEl.textContent = `${curRating}/5 · ${STAR_LABELS[curRating]}`;
+      });
+    });
+
+    const retBtns = container.querySelectorAll('[data-rev-ret]');
+    retBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = btn.dataset.revRet;
+        curReturn = curReturn === val ? '' : val;
+        uiState.willReturn = curReturn;
+        retBtns.forEach((b) => b.classList.toggle('active', b.dataset.revRet === curReturn));
+      });
+    });
+
+    const textEl = container.querySelector('#detail-rev-text');
+    const countEl = container.querySelector('#detail-rev-count');
+    textEl?.addEventListener('input', () => {
+      if (countEl) countEl.textContent = `${textEl.value.length}/400`;
+    });
+
+    container.querySelector('#rev-cancel-edit')?.addEventListener('click', () => {
+      uiState.editingId = null;
+      uiState.rating = 5;
+      uiState.willReturn = 'yes';
+      renderDetailReviewsSection(container, placeId, uiState);
+    });
+
+    container.querySelector('#detail-rev-submit')?.addEventListener('click', () => {
+      const text = (textEl?.value || '').trim();
+      if (!text) {
+        showToast('Hãy nhập nội dung bình luận trước khi gửi nhé!', 'warn');
+        textEl?.focus();
+        return;
+      }
+      if (editingRev) {
+        updateState((st) => {
+          const targetPlace = st.places.find((p) => p.id === placeId);
+          const targetRev = (st.reviews || []).find((r) => r.id === editingRev.id);
+          if (!targetRev) return;
+          adjustReturnStat(targetPlace, targetRev.willReturn, curReturn);
+          targetRev.rating = curRating;
+          targetRev.comment = text;
+          targetRev.note = text;
+          targetRev.willReturn = curReturn;
+          targetRev.updatedAt = Date.now();
+        });
+        showToast('Đã cập nhật bình luận của bạn!', 'success');
+        uiState.editingId = null;
+        uiState.rating = 5;
+        uiState.willReturn = 'yes';
+      } else {
+        updateState((st) => {
+          const targetPlace = st.places.find((p) => p.id === placeId);
+          adjustReturnStat(targetPlace, null, curReturn);
+          if (!Array.isArray(st.reviews)) st.reviews = [];
+          st.reviews.unshift({
+            id: 'rev-' + Date.now(),
+            placeId,
+            placeName: place.name,
+            userId: st.currentUserId,
+            userRole: st.currentRole,
+            by: st.currentUserName,
+            rating: curRating,
+            comment: text,
+            note: text,
+            willReturn: curReturn,
+            at: Date.now(),
+          });
+        });
+        showToast('Đã đăng bình luận — cảm ơn bạn đóng góp cho cộng đồng!', 'success');
+        uiState.rating = 5;
+        uiState.willReturn = 'yes';
+      }
+      updateDetailMetrics();
+      renderDetailReviewsSection(container, placeId, uiState);
+      renderActiveView();
+    });
+  }
+
+  container.querySelectorAll('[data-rev-edit]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      uiState.editingId = btn.dataset.revEdit;
+      renderDetailReviewsSection(container, placeId, uiState);
+      container.querySelector('#detail-rev-text')?.focus();
+    });
+  });
+
+  container.querySelectorAll('[data-rev-del]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const revId = btn.dataset.revDel;
+      updateState((st) => {
+        const idx = (st.reviews || []).findIndex((r) => r.id === revId);
+        if (idx < 0) return;
+        const removed = st.reviews[idx];
+        const targetPlace = st.places.find((p) => p.id === placeId);
+        adjustReturnStat(targetPlace, removed.willReturn, null);
+        st.reviews.splice(idx, 1);
+        if (st.currentRole === 'admin' && removed.userId !== st.currentUserId) {
+          addAudit(`Admin xóa bình luận của "${removed.by}" tại quán "${place.name}"`);
+        }
+      });
+      if (uiState.editingId === revId) {
+        uiState.editingId = null;
+        uiState.rating = 5;
+        uiState.willReturn = 'yes';
+      }
+      showToast('Đã xóa bình luận.');
+      updateDetailMetrics();
+      renderDetailReviewsSection(container, placeId, uiState);
+      renderActiveView();
+    });
+  });
+}
+
+function openPlaceDetailModal(place) {
+  const s = getState();
+  const open = isPlaceOpenNow(place);
+  const rr = getReturnRate(place);
+  const revSum = getPlaceReviewSummary(s.reviews, place.id);
+  const fav = s.favorites.includes(place.id);
+  const vip = isVipActive();
+  const galleryItems = getPlaceGalleryItems(place);
+  const hasExactPin = Boolean(place.location?.mapsUrl || Number.isFinite(place.location?.lat));
+  const hoursText = formatOpenHours(place);
+  const is24h = Math.abs((Number(place.openHour) || 0) - (Number(place.closeHour) || 0)) < 0.001;
+  const isOvernight = !is24h && Number(place.closeHour) < Number(place.openHour);
+  const slotLabels = (place.slots || [])
+    .map((id) => MEAL_SLOTS.find((m) => m.id === id)?.label || id)
+    .join(', ');
+  const mainDish = getMainDishText(place, s.customFoodTypes);
+
+  openModal(`
+    <div class="modal-head">
+      <div style="min-width:0">
+        <div class="detail-badges">
+          <span class="badge ${place.venueType === 'drink' ? 'badge-drink' : 'badge-food'}">${getVenueTypeLabel(place.venueType)}</span>
+          <span class="badge ${open ? 'badge-fresh' : 'badge-fav'}">${open ? 'Đang mở' : `Mở ${formatHour(place.openHour)}`}</span>
+          <span class="badge badge-gold tabular" id="detail-header-star" ${revSum.avg !== null ? '' : 'hidden'}>${revSum.avg !== null ? `★ ${revSum.avg.toFixed(1)} (${revSum.ratedCount})` : ''}</span>
+          ${place.verified ? '<span class="badge badge-gold">Đã kiểm chứng</span>' : ''}
+          ${place.isSample ? '<span class="badge badge-neutral">Mẫu</span>' : ''}
+        </div>
+        <h3 class="modal-title" style="margin-top:6px">${escapeHtml(place.name)}</h3>
+      </div>
+      <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
+    </div>
+
+    <div class="modal-gallery ${galleryItems.length > 1 ? 'cols-2' : ''}">
+      ${galleryItems
+        .map(
+          (item) => `
+        <div class="gallery-item">
+          <img src="${item.src}" alt="${escapeHtml(place.name)} - ${item.label}">
+          <span class="gallery-caption">${item.label}</span>
+        </div>`
+        )
+        .join('')}
+    </div>
+
+    <div class="detail-metrics">
+      <div class="detail-metric">
+        <span class="detail-metric-label">Giờ mở</span>
+        <strong class="detail-metric-val tabular">${escapeHtml(hoursText)}</strong>
+      </div>
+      <div class="detail-metric">
+        <span class="detail-metric-label">Tầm giá</span>
+        <strong class="detail-metric-val tabular">${formatPriceRange(place)}</strong>
+      </div>
+      <div class="detail-metric">
+        <span class="detail-metric-label">Tỷ lệ quay lại</span>
+        <strong class="detail-metric-val tabular" id="detail-metric-rr">${rr ? `${rr.pct}% (${rr.total})` : 'Chưa có'}</strong>
+      </div>
+    </div>
+
+    <div class="detail-info-list">
+      <div class="detail-info-row">
+        <span class="detail-info-key">${place.venueType === 'drink' ? 'Đồ uống chính' : 'Món ăn chính'}</span>
+        <span class="detail-info-val"><strong>${escapeHtml(mainDish)}</strong></span>
+      </div>
+      <div class="detail-info-row">
+        <span class="detail-info-key">Khung giờ</span>
+        <span class="detail-info-val">${escapeHtml(slotLabels || 'Đang cập nhật')}${is24h ? ' · <span class="badge badge-gold">Mở 24/24</span>' : isOvernight ? ' · <span class="badge badge-blue">Qua nửa đêm</span>' : ''}</span>
+      </div>
+      <div class="detail-info-row">
+        <span class="detail-info-key">Địa chỉ</span>
+        <span class="detail-info-val">${escapeHtml(place.address || place.street)} <span class="tabular" style="color:var(--ink-muted)">(${place.distanceKm} km)</span> ${hasExactPin ? '<span class="badge badge-fresh">Vị trí chính xác</span>' : ''}</span>
+      </div>
+      <div class="detail-info-row">
+        <span class="detail-info-key">Chỗ để xe</span>
+        <span class="detail-info-val">${escapeHtml(place.parking || 'Đang cập nhật')}</span>
+      </div>
+      ${place.phone ? `
+      <div class="detail-info-row">
+        <span class="detail-info-key">Liên hệ</span>
+        <span class="detail-info-val"><a href="tel:${escapeHtml(String(place.phone).replace(/[^\d+]/g, ''))}" class="tabular" style="color:var(--jade);font-weight:700">${escapeHtml(place.phone)}</a></span>
+      </div>` : ''}
+      ${(place.foodTypes || []).length ? `
+      <div class="detail-info-row">
+        <span class="detail-info-key">Phân loại</span>
+        <span class="detail-info-val" style="display:flex;flex-wrap:wrap;gap:5px">
+          ${(place.foodTypes || []).map((ft) => `<span class="badge ${place.venueType === 'drink' ? 'badge-drink' : 'badge-food'}">${escapeHtml(getFoodTypeLabel(ft, s.customFoodTypes))}</span>`).join('')}
+          ${place.tags?.includes('do-o-to') ? '<span class="badge badge-fresh">Đỗ ô tô</span>' : ''}
+          ${place.tags?.includes('dieu-hoa') ? '<span class="badge badge-blue">Điều hòa</span>' : ''}
+        </span>
+      </div>` : ''}
+    </div>
+
+    ${place.reason ? `<div class="place-reason" style="margin-bottom:12px">${escapeHtml(place.reason)}</div>` : ''}
+    ${place.voucher ? `<div class="place-voucher" style="margin-bottom:12px">${vip ? 'Ưu đãi VIP:' : 'Có ưu đãi VIP:'} ${escapeHtml(place.voucher)}</div>` : ''}
+
+    <div class="detail-actions-primary">
+      <button class="btn btn-primary" type="button" id="detail-act-go">Chốt đi quán này!</button>
+      <a class="btn btn-secondary" href="${getMapsUrl(place)}" target="_blank" rel="noopener noreferrer">${hasExactPin ? 'Google Maps (đã ghim)' : 'Chỉ đường Maps'}</a>
+    </div>
+    <div class="detail-actions-secondary">
+      <button class="btn btn-secondary btn-sm" type="button" id="detail-act-ate">Đã ăn</button>
+      <button class="btn btn-secondary btn-sm" type="button" id="detail-act-fav">${fav ? '♥ Đã lưu' : '♡ Lưu'}</button>
+      ${place.phone ? `<a class="btn btn-jade btn-sm" href="tel:${escapeHtml(String(place.phone).replace(/[^\d+]/g, ''))}">Gọi quán</a>` : ''}
+      <button class="btn btn-secondary btn-sm" type="button" id="detail-act-review">Đánh giá 3 câu</button>
+      <button class="btn btn-secondary btn-sm" type="button" id="detail-act-report">Báo sai</button>
+    </div>
+
+    <div class="divider"></div>
+    <div id="detail-reviews-panel"></div>
+  `);
+
+  const reviewPanel = document.getElementById('detail-reviews-panel');
+  renderDetailReviewsSection(reviewPanel, place.id);
+
+  document.getElementById('detail-act-go')?.addEventListener('click', () => choosePlace(place));
+  document.getElementById('detail-act-ate')?.addEventListener('click', () => {
+    markAte(place);
+  });
+  document.getElementById('detail-act-fav')?.addEventListener('click', (e) => {
+    toggleFavorite(place);
+    const nowFav = getState().favorites.includes(place.id);
+    e.currentTarget.textContent = nowFav ? '♥ Đã lưu' : '♡ Lưu';
+  });
+  document.getElementById('detail-act-review')?.addEventListener('click', () => {
+    openReviewModal(place, { returnToDetail: true });
+  });
+  document.getElementById('detail-act-report')?.addEventListener('click', () => openReportModal(place));
+}
+
 function bindPlaceActions(root) {
   const find = (id) => getState().places.find((p) => p.id === id);
-  root.querySelectorAll('[data-act]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const place = find(btn.dataset.id);
-      if (!place) return;
-      const act = btn.dataset.act;
-      if (act === 'go') choosePlace(place);
-      if (act === 'ate') markAte(place);
-      if (act === 'fav') toggleFavorite(place);
-      if (act === 'review') openReviewModal(place);
-      if (act === 'report') openReportModal(place);
+  root.querySelectorAll('[data-open-detail]').forEach((card) => {
+    const open = () => {
+      const place = find(card.dataset.openDetail);
+      if (place) openPlaceDetailModal(place);
+    };
+    card.addEventListener('click', open);
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        open();
+      }
     });
   });
 }
@@ -1001,6 +1459,7 @@ function renderPickView() {
     renderSwipeDeck(stage, results, {
       onChoose: choosePlace,
       onMarkAte: markAte,
+      onDetail: openPlaceDetailModal,
       onReset: () => {
         ui.filters.foodTypes = [];
         ui.filters.priceTier = 'all';
@@ -2056,7 +2515,9 @@ function renderAccountView() {
   const vipExpLabel = s.vipExpiresAt && s.vipExpiresAt > Date.now()
     ? `Hạn VIP: ${formatDateVi(s.vipExpiresAt)}`
     : '';
-  const reviewCount = (s.reviews || []).filter((r) => r.by === s.currentUserName).length;
+  const reviewCount = (s.reviews || []).filter(
+    (r) => (r.userId && r.userId === s.currentUserId) || (!r.userId && r.by === s.currentUserName)
+  ).length;
   const contribCount = acc?.contributions || 0;
 
   root.innerHTML = `

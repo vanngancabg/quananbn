@@ -1,8 +1,8 @@
 import { DEFAULT_CONFIG, FOOD_TYPES } from '../config.js';
-import { SEED_PLACES, SEED_USERS, SEED_AUDIT_LOG } from '../data/seed-places.js';
+import { SEED_PLACES, SEED_USERS, SEED_AUDIT_LOG, SEED_REVIEWS } from '../data/seed-places.js';
 
 const STORAGE_KEY = 'angihomnay_state_v1';
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 /**
  * Tài khoản mẫu (mật khẩu mặc định: 123456) để chủ web kiểm thử đủ 5 vai trò.
@@ -123,7 +123,7 @@ function buildInitialState() {
         favorites: ['p-toi-5', 'p-nuoc-1'],
       },
     },
-    reviews: [],
+    reviews: structuredClone(SEED_REVIEWS),
     reports: [],
     areaRequests: [],
     accounts: hydrateSeedAccounts(),
@@ -250,6 +250,13 @@ function migrateState(merged) {
       merged.ownerUpgraded = false;
       merged.history = [];
       merged.favorites = [];
+    }
+    if (!Array.isArray(merged.reviews)) merged.reviews = [];
+    if ((merged.schemaVersion || 1) < 6) {
+      const revIds = new Set(merged.reviews.map((r) => r.id));
+      SEED_REVIEWS.forEach((sr) => {
+        if (!revIds.has(sr.id)) merged.reviews.push(structuredClone(sr));
+      });
     }
     merged.schemaVersion = SCHEMA_VERSION;
     changed = true;

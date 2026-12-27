@@ -1470,3 +1470,81 @@ export const SEED_AUDIT_LOG = [
     "action": "Cập nhật giờ mở cửa cho Phở Bò Gia Truyền Hùng Vương"
   }
 ];
+
+export const SEED_REVIEWS = [
+  {
+    "id": "rev-seed-1",
+    "placeId": "p-sang-1",
+    "placeName": "Phở Bò Gia Truyền Hùng Vương",
+    "userId": "u-1",
+    "userRole": "trusted",
+    "by": "Nguyễn Hải Đăng",
+    "rating": 5,
+    "comment": "Nước dùng trong và ngọt thanh, thịt tái mềm. Hai vợ chồng hay đi tầm 6h45 là vắng, đỗ ô tô ngay lề đường khá thoáng.",
+    "willReturn": "yes",
+    "priceFeel": "dung-gia",
+    "parkingFeel": "de-do",
+    "at": 1798200000000,
+    "isSample": true
+  },
+  {
+    "id": "rev-seed-2",
+    "placeId": "p-sang-1",
+    "placeName": "Phở Bò Gia Truyền Hùng Vương",
+    "userId": "u-2",
+    "userRole": "vip",
+    "by": "Trần Thu Hà",
+    "rating": 4,
+    "comment": "Quán sạch sẽ, lên món nhanh. Tầm 7h30 hơi đông nên phải chờ thêm khoảng 5 phút, bù lại quẩy giòn và chanh ớt tươi.",
+    "willReturn": "yes",
+    "priceFeel": "dung-gia",
+    "parkingFeel": "dong-gio-cao",
+    "at": 1798243200000,
+    "isSample": true
+  },
+  {
+    "id": "rev-seed-3",
+    "placeId": "p-trua-3",
+    "placeName": "Cơm Niêu Gia Đình Xương Giang",
+    "userId": "u-2",
+    "userRole": "vip",
+    "by": "Trần Thu Hà",
+    "rating": 5,
+    "comment": "Cơm cháy đáy niêu rất vừa miệng, canh cua cà pháo chuẩn vị nhà. Đi nhóm 3–4 người chia ra khá hợp lý.",
+    "willReturn": "yes",
+    "priceFeel": "dung-gia",
+    "parkingFeel": "de-do",
+    "at": 1798180000000,
+    "isSample": true
+  },
+  {
+    "id": "rev-seed-4",
+    "placeId": "p-toi-5",
+    "placeName": "Bò Nhúng Dấm & Lẩu Bò Tiền Giang",
+    "userId": "u-3",
+    "userRole": "member",
+    "by": "Lê Minh Tuấn",
+    "rating": 4,
+    "comment": "Nước lẩu chua dịu dễ ăn, rau tươi. Buổi tối mát trời ngồi ăn rất hợp, chỉ nên đặt bàn trước nếu đi cuối tuần.",
+    "willReturn": "yes",
+    "priceFeel": "dung-gia",
+    "parkingFeel": "hoi-chat",
+    "at": 1798150000000,
+    "isSample": true
+  },
+  {
+    "id": "rev-seed-5",
+    "placeId": "p-nuoc-1",
+    "placeName": "Cà Phê Sáng Phin Gỗ Hùng Vương",
+    "userId": "u-3",
+    "userRole": "member",
+    "by": "Lê Minh Tuấn",
+    "rating": 5,
+    "comment": "Cà phê phin đậm vị, không gian yên tĩnh thoáng gió. Ngồi đọc báo buổi sáng sau khi ăn phở gần đó rất ổn.",
+    "willReturn": "yes",
+    "priceFeel": "hoi-re",
+    "parkingFeel": "de-do",
+    "at": 1798250400000,
+    "isSample": true
+  }
+];

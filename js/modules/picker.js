@@ -86,6 +86,26 @@ export function getReturnRate(place) {
   return { pct: Math.round(((s.returnYes || 0) / total) * 100), total };
 }
 
+export function formatOpenHours(place) {
+  if (Math.abs((Number(place.openHour) || 0) - (Number(place.closeHour) || 0)) < 0.001) {
+    return 'Mở 24/24';
+  }
+  return `${formatHour(place.openHour)} – ${formatHour(place.closeHour)}`;
+}
+
+export function getPlaceReviewSummary(reviews = [], placeId) {
+  const list = (reviews || []).filter((r) => r.placeId === placeId);
+  const rated = list.filter((r) => Number(r.rating) >= 1 && Number(r.rating) <= 5);
+  const avg = rated.length
+    ? Math.round((rated.reduce((sum, r) => sum + Number(r.rating), 0) / rated.length) * 10) / 10
+    : null;
+  return {
+    count: list.length,
+    ratedCount: rated.length,
+    avg,
+  };
+}
+
 export function getMapsUrl(place) {
   if (place.location?.mapsUrl) {
     return place.location.mapsUrl;
