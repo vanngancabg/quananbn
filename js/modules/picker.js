@@ -2,17 +2,75 @@ import { getFoodTypeLabel } from '../config.js';
 import { hasEatenRecently, getLastEatenAt } from '../services/store.js';
 
 export function isPlaceOpenNow(place, date = new Date()) {
+  if (place.openHour === place.closeHour) return true; // Mở cả ngày 24/24
   const h = date.getHours() + date.getMinutes() / 60;
-  if (place.closeHour >= place.openHour) {
+  if (place.closeHour > place.openHour) {
     return h >= place.openHour && h <= place.closeHour;
   }
   return h >= place.openHour || h <= place.closeHour;
 }
 
 export function formatHour(hourNum) {
-  const h = Math.floor(hourNum);
-  const m = Math.round((hourNum - h) * 60);
+  const totalMins = Math.round(((Number(hourNum) || 0) % 24 + 24) % 24 * 60) % (24 * 60);
+  const h = Math.floor(totalMins / 60);
+  const m = totalMins % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function parseTimeToHour(timeStr) {
+  const match = String(timeStr || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return h + m / 60;
+}
+
+const SLOT_INTERVALS = [
+  { id: 'sang', ranges: [[5, 10]] },
+  { id: 'trua', ranges: [[10, 14]] },
+  { id: 'chieu', ranges: [[14, 17]] },
+  { id: 'toi', ranges: [[17, 21]] },
+  { id: 'dem', ranges: [[21, 24], [0, 5]] },
+];
+
+function overlapHours(aStart, aEnd, bStart, bEnd) {
+  return Math.max(0, Math.min(aEnd, bEnd) - Math.max(aStart, bStart));
+}
+
+/**
+ * Căn cứ vào giờ mở cửa và giờ đóng cửa của quán để tự động xếp vào các khung giờ
+ * Sáng / Trưa / Chiều / Tối / Đêm (hỗ trợ mở qua nửa đêm và mở 24/24).
+ */
+export function inferMealSlotsFromHours(openHour, closeHour) {
+  if (!Number.isFinite(openHour) || !Number.isFinite(closeHour)) return ['trua'];
+  if (Math.abs(openHour - closeHour) < 0.001) {
+    return ['sang', 'trua', 'chieu', 'toi', 'dem'];
+  }
+  const openRanges = closeHour > openHour
+    ? [[openHour, closeHour]]
+    : [[openHour, 24], [0, closeHour]];
+
+  const matched = [];
+  for (const slot of SLOT_INTERVALS) {
+    let totalOverlap = 0;
+    for (const [os, oe] of openRanges) {
+      for (const [ss, se] of slot.ranges) {
+        totalOverlap += overlapHours(os, oe, ss, se);
+      }
+    }
+    if (totalOverlap >= 0.5) matched.push(slot.id);
+  }
+
+  if (matched.length) return matched;
+
+  // Fallback nếu quán mở dưới 30 phút: chọn khung chứa giờ mở cửa
+  for (const slot of SLOT_INTERVALS) {
+    if (slot.ranges.some(([ss, se]) => openHour >= ss && openHour < se)) {
+      return [slot.id];
+    }
+  }
+  return ['trua'];
 }
 
 export function formatPriceRange(place) {
