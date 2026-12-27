@@ -1036,7 +1036,7 @@ function renderExploreView() {
         ${exploreFoodOptions.map((ft) => `<option value="${ft.id}" ${ui.exploreFilters.foodType === ft.id ? 'selected' : ''}>${escapeHtml(ft.label)}</option>`).join('')}
       </select>
       <select class="select" id="explore-slot" style="max-width:145px">
-        <option value="all" ${ui.exploreFilters.slot === 'all' ? 'selected' : ''}>Sáng / Trưa / Tối</option>
+        <option value="all" ${ui.exploreFilters.slot === 'all' ? 'selected' : ''}>Mọi khung giờ</option>
         ${MEAL_SLOTS.map((m) => `<option value="${m.id}" ${ui.exploreFilters.slot === m.id ? 'selected' : ''}>${m.label}</option>`).join('')}
       </select>
       <select class="select" id="explore-street" style="max-width:170px">
@@ -1165,7 +1165,7 @@ function renderSubmitView() {
         </div>
 
         <div class="field">
-          <label>Phục vụ khung giờ nào? * (Sáng / Trưa / Tối)</label>
+          <label>Phục vụ khung giờ nào? * (Sáng / Trưa / Chiều / Tối / Đêm)</label>
           <div class="chip-row" id="sub-slots">
             ${MEAL_SLOTS.map((m, i) => `<button type="button" class="chip ${i === 0 ? 'active' : ''}" data-sub-slot="${m.id}">${m.label}</button>`).join('')}
           </div>
@@ -1476,7 +1476,7 @@ function renderSubmitView() {
     }
     const selectedSlots = Array.from(root.querySelectorAll('[data-sub-slot].active')).map((b) => b.dataset.subSlot);
     if (!selectedSlots.length) {
-      showToast('Hãy chọn ít nhất 1 khung giờ phục vụ (Sáng / Trưa / Tối)!', 'warn');
+      showToast('Hãy chọn ít nhất 1 khung giờ phục vụ (Sáng / Trưa / Chiều / Tối / Đêm)!', 'warn');
       return;
     }
     if (!ui.draftSubmit.coverImage) {
@@ -1512,6 +1512,25 @@ function renderSubmitView() {
     const uploadedImages = venueImage ? [coverImage, venueImage] : [coverImage];
     const location = ui.draftSubmit.locationResult.location;
 
+    const openHour = selectedSlots.includes('sang')
+      ? 6
+      : selectedSlots.includes('trua')
+        ? 10
+        : selectedSlots.includes('chieu')
+          ? 14
+          : selectedSlots.includes('toi')
+            ? 17
+            : 21;
+    const closeHour = selectedSlots.includes('dem')
+      ? 1.5
+      : selectedSlots.includes('toi')
+        ? 21.5
+        : selectedSlots.includes('chieu')
+          ? 17.5
+          : selectedSlots.includes('trua')
+            ? 14
+            : 10.5;
+
     const status = canPublishDirectly() ? 'approved' : 'pending';
     updateState((st) => {
       st.places.unshift({
@@ -1528,8 +1547,8 @@ function renderSubmitView() {
         priceMax,
         priceTier,
         distanceKm: Number((0.6 + Math.random() * 1.4).toFixed(1)),
-        openHour: selectedSlots.includes('sang') ? 6 : selectedSlots.includes('trua') ? 10 : 16.5,
-        closeHour: selectedSlots.includes('toi') ? 22.5 : selectedSlots.includes('trua') ? 14 : 10.5,
+        openHour,
+        closeHour,
         tags,
         image: coverImage,
         coverImage,
@@ -1603,7 +1622,7 @@ function renderVipView() {
         </div>
         <div class="plan-price tabular">0đ <span>/ mãi mãi</span></div>
         <ul class="plan-list">
-          <li>Đủ Quán ăn &amp; Quán nước theo khung giờ Sáng · Trưa · Tối</li>
+          <li>Đủ Quán ăn &amp; Quán nước theo 5 khung giờ Sáng · Trưa · Chiều · Tối · Đêm</li>
           <li>Lọc nhanh, quay may mắn (giới hạn lượt đổi), vuốt thẻ</li>
           <li>Chống ngán mặc định ${s.config.antiRepeatDaysDefault} ngày</li>
           <li>Đánh giá 3 câu, đóng góp quán mới (chờ duyệt)</li>

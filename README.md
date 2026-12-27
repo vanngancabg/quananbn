@@ -4,7 +4,7 @@ Web app chọn quán ăn nhanh, trực quan và **chống ngán / đổi gió** 
 
 ## Tính năng chính đã có trong bản web
 
-* **Tự nhận khung giờ hiện tại:** Sáng – Trưa – Ăn vặt – Tối – Quán nước.
+* **Tự nhận 5 khung giờ hiện tại:** Sáng (5h–10h) · Trưa (10h–14h) · Chiều (14h–17h) · Tối (17h–21h) · Đêm (21h–5h), tách rõ **Quán ăn** và **Quán nước**.
 * **4 cách chọn quán trực quan:**
   * **Gợi ý & Lọc nhanh** (chạm thẻ tiêu chí, nút gạt **Chế độ Đổi gió** tự ẩn quán vừa ăn)
   * **Quay may mắn** (vòng quay chỉ lấy quán đang hợp điều kiện lọc)

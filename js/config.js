@@ -118,7 +118,9 @@ export const VENUE_TYPES = [
 export const MEAL_SLOTS = [
   { id: 'sang', label: 'Sáng', hours: [5, 10], desc: 'Khởi đầu ngày mới nhanh gọn hoặc thong thả' },
   { id: 'trua', label: 'Trưa', hours: [10, 14], desc: 'Bữa trưa chắc bụng hoặc giải khát mát mẻ' },
-  { id: 'toi', label: 'Tối', hours: [17, 23], desc: 'Ấm cúng buổi tối cùng vợ/chồng, gia đình hay bạn bè' },
+  { id: 'chieu', label: 'Chiều', hours: [14, 17], desc: 'Xế chiều ăn nhẹ, trà chiều hoặc gặp gỡ bạn bè' },
+  { id: 'toi', label: 'Tối', hours: [17, 21], desc: 'Ấm cúng buổi tối cùng vợ/chồng, gia đình hay bạn bè' },
+  { id: 'dem', label: 'Đêm', hours: [21, 5], desc: 'Ăn đêm, quán khuya ấm bụng hoặc ngồi chill muộn' },
 ];
 
 export const PARKING_OPTIONS = [
@@ -220,8 +222,10 @@ export const ROLE_DEFS = {
 export function detectCurrentMealSlot(date = new Date()) {
   const h = date.getHours();
   if (h >= 5 && h < 10) return 'sang';
-  if (h >= 10 && h < 16) return 'trua';
-  return 'toi';
+  if (h >= 10 && h < 14) return 'trua';
+  if (h >= 14 && h < 17) return 'chieu';
+  if (h >= 17 && h < 21) return 'toi';
+  return 'dem';
 }
 
 export function formatVND(amount) {

@@ -2,7 +2,7 @@ import { DEFAULT_CONFIG, FOOD_TYPES } from '../config.js';
 import { SEED_PLACES, SEED_USERS, SEED_AUDIT_LOG } from '../data/seed-places.js';
 
 const STORAGE_KEY = 'angihomnay_state_v1';
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 /**
  * Store lớp trừu tượng lưu trữ dữ liệu.
@@ -53,11 +53,12 @@ function inferFoodTypes(place) {
 }
 
 function normalizeSlots(slots = []) {
+  const valid = new Set(['sang', 'trua', 'chieu', 'toi', 'dem']);
   const mapped = [];
   slots.forEach((s) => {
-    if (s === 'sang' || s === 'trua' || s === 'toi') mapped.push(s);
-    else if (s === 'an-vat') mapped.push('trua', 'toi');
-    else if (s === 'quan-nuoc') mapped.push('sang', 'trua', 'toi');
+    if (valid.has(s)) mapped.push(s);
+    else if (s === 'an-vat') mapped.push('chieu', 'toi');
+    else if (s === 'quan-nuoc') mapped.push('sang', 'trua', 'chieu', 'toi');
   });
   return mapped.length ? [...new Set(mapped)] : ['trua'];
 }
@@ -91,10 +92,17 @@ function migrateState(merged) {
       next.foodTypes = next.foodTypes.map((id) => (id === 'tra-nuoc' ? 'tra-sua' : id));
       changed = true;
     }
-    const cleanSlots = normalizeSlots(next.slots);
-    if (JSON.stringify(cleanSlots) !== JSON.stringify(next.slots)) {
-      next.slots = seed?.slots ? [...seed.slots] : cleanSlots;
+    if ((merged.schemaVersion || 1) < SCHEMA_VERSION && seed) {
+      next.slots = [...seed.slots];
+      next.openHour = seed.openHour;
+      next.closeHour = seed.closeHour;
       changed = true;
+    } else {
+      const cleanSlots = normalizeSlots(next.slots);
+      if (JSON.stringify(cleanSlots) !== JSON.stringify(next.slots)) {
+        next.slots = seed?.slots ? [...seed.slots] : cleanSlots;
+        changed = true;
+      }
     }
     if (!next.venueType) {
       next.venueType = seed?.venueType || inferVenueType(next);

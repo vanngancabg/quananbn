@@ -1,5 +1,5 @@
 /**
- * Dữ liệu quán mẫu tại phường Bắc Giang (phân biệt Quán ăn / Quán nước, 3 khung giờ Sáng / Trưa / Tối).
+ * Dữ liệu quán mẫu tại phường Bắc Giang (Quán ăn / Quán nước, 5 khung giờ Sáng / Trưa / Chiều / Tối / Đêm).
  * Chủ web & cộng đồng (Thổ địa / Admin) có thể sửa, xóa hoặc thêm quán thật trực tiếp trên web.
  */
 export const SEED_PLACES = [
@@ -361,6 +361,7 @@ export const SEED_PLACES = [
     "slots": [
       "sang",
       "trua",
+      "chieu",
       "toi"
     ],
     "foodTypes": [
@@ -405,6 +406,7 @@ export const SEED_PLACES = [
     "address": "Đường Hoàng Văn Thụ, phường Bắc Giang",
     "slots": [
       "trua",
+      "chieu",
       "toi"
     ],
     "foodTypes": [
@@ -449,6 +451,7 @@ export const SEED_PLACES = [
     "address": "Đường Ngô Gia Tự, phường Bắc Giang",
     "slots": [
       "trua",
+      "chieu",
       "toi"
     ],
     "foodTypes": [
@@ -492,6 +495,7 @@ export const SEED_PLACES = [
     "address": "Đường Nguyễn Thị Lưu, phường Bắc Giang",
     "slots": [
       "trua",
+      "chieu",
       "toi"
     ],
     "foodTypes": [
@@ -578,6 +582,7 @@ export const SEED_PLACES = [
     "address": "Đường Xương Giang, phường Bắc Giang",
     "slots": [
       "trua",
+      "chieu",
       "toi"
     ],
     "foodTypes": [
@@ -625,6 +630,7 @@ export const SEED_PLACES = [
     "address": "Đường Tiền Giang, phường Bắc Giang",
     "slots": [
       "trua",
+      "chieu",
       "toi"
     ],
     "foodTypes": [
@@ -668,6 +674,7 @@ export const SEED_PLACES = [
     "address": "Đường Lê Lợi, phường Bắc Giang",
     "slots": [
       "trua",
+      "chieu",
       "toi"
     ],
     "foodTypes": [
@@ -712,7 +719,8 @@ export const SEED_PLACES = [
     "street": "Tiền Giang",
     "address": "Đường Tiền Giang, phường Bắc Giang",
     "slots": [
-      "toi"
+      "toi",
+      "dem"
     ],
     "foodTypes": [
       "bo"
@@ -754,7 +762,8 @@ export const SEED_PLACES = [
     "street": "Xương Giang",
     "address": "Đường Xương Giang, phường Bắc Giang",
     "slots": [
-      "toi"
+      "toi",
+      "dem"
     ],
     "foodTypes": [
       "ca-hai-san",
@@ -798,7 +807,8 @@ export const SEED_PLACES = [
     "street": "Hùng Vương",
     "address": "Đường Hùng Vương, phường Bắc Giang",
     "slots": [
-      "toi"
+      "toi",
+      "dem"
     ],
     "foodTypes": [
       "bo",
@@ -841,7 +851,8 @@ export const SEED_PLACES = [
     "street": "Nguyễn Văn Cừ",
     "address": "Đường Nguyễn Văn Cừ, phường Bắc Giang",
     "slots": [
-      "toi"
+      "toi",
+      "dem"
     ],
     "foodTypes": [
       "ca-hai-san",
@@ -883,7 +894,8 @@ export const SEED_PLACES = [
     "street": "Hoàng Văn Thụ",
     "address": "Đường Hoàng Văn Thụ, phường Bắc Giang",
     "slots": [
-      "toi"
+      "toi",
+      "dem"
     ],
     "foodTypes": [
       "vit"
@@ -926,6 +938,7 @@ export const SEED_PLACES = [
     "address": "Đường Ngô Gia Tự, phường Bắc Giang",
     "slots": [
       "trua",
+      "chieu",
       "toi"
     ],
     "foodTypes": [
@@ -970,6 +983,7 @@ export const SEED_PLACES = [
     "address": "Đường Trần Phú, phường Bắc Giang",
     "slots": [
       "trua",
+      "chieu",
       "toi"
     ],
     "foodTypes": [
@@ -1014,6 +1028,7 @@ export const SEED_PLACES = [
     "address": "Đường Á Lữ, phường Bắc Giang",
     "slots": [
       "trua",
+      "chieu",
       "toi"
     ],
     "foodTypes": [
@@ -1058,7 +1073,9 @@ export const SEED_PLACES = [
     "slots": [
       "sang",
       "trua",
-      "toi"
+      "chieu",
+      "toi",
+      "dem"
     ],
     "foodTypes": [
       "ca-phe"
@@ -1103,7 +1120,9 @@ export const SEED_PLACES = [
     "slots": [
       "sang",
       "trua",
-      "toi"
+      "chieu",
+      "toi",
+      "dem"
     ],
     "foodTypes": [
       "tra-sua",
@@ -1147,7 +1166,9 @@ export const SEED_PLACES = [
     "address": "Đường Tiền Giang, phường Bắc Giang",
     "slots": [
       "trua",
-      "toi"
+      "chieu",
+      "toi",
+      "dem"
     ],
     "foodTypes": [
       "tra-chanh",
@@ -1234,6 +1255,7 @@ export const SEED_PLACES = [
     "slots": [
       "sang",
       "trua",
+      "chieu",
       "toi"
     ],
     "foodTypes": [
@@ -1277,7 +1299,9 @@ export const SEED_PLACES = [
     "venueType": "drink",
     "slots": [
       "trua",
-      "toi"
+      "chieu",
+      "toi",
+      "dem"
     ],
     "foodTypes": [
       "tra-sua"
@@ -1310,6 +1334,94 @@ export const SEED_PLACES = [
       "returnNo": 0
     },
     "voucher": "Tặng trân châu trắng cho VIP"
+  },
+  {
+    "id": "p-dem-1",
+    "name": "Cháo Sườn & Phở Đêm Hùng Vương",
+    "areaId": "bg-ward-bac-giang",
+    "street": "Hùng Vương",
+    "address": "Đường Hùng Vương, phường Bắc Giang",
+    "venueType": "food",
+    "slots": [
+      "toi",
+      "dem"
+    ],
+    "foodTypes": [
+      "bo",
+      "lon"
+    ],
+    "cuisine": "Cháo sườn / Phở đêm",
+    "priceMin": 30000,
+    "priceMax": 55000,
+    "priceTier": "low",
+    "distanceKm": 0.9,
+    "openHour": 19,
+    "closeHour": 2,
+    "tags": [
+      "do-nuoc",
+      "an-nhanh",
+      "gia-re",
+      "gan-nha"
+    ],
+    "image": "./assets/pho-sang.jpg",
+    "reason": "Nóng hổi ấm bụng lúc khuya, cháo sườn quẩy giòn và phở tái đều ngon",
+    "parking": "Xe máy để trước quán",
+    "verified": true,
+    "status": "approved",
+    "submittedBy": "Thổ địa Bắc Giang",
+    "isSample": true,
+    "stats": {
+      "views": 112,
+      "goClicks": 41,
+      "returnYes": 19,
+      "returnMaybe": 2,
+      "returnNo": 0
+    },
+    "voucher": ""
+  },
+  {
+    "id": "p-dem-2",
+    "name": "Bún Mọc & Mì Vằn Thắn Đêm Lê Lợi",
+    "areaId": "bg-ward-bac-giang",
+    "street": "Lê Lợi",
+    "address": "Đường Lê Lợi, phường Bắc Giang",
+    "venueType": "food",
+    "slots": [
+      "toi",
+      "dem"
+    ],
+    "foodTypes": [
+      "lon",
+      "ca-hai-san"
+    ],
+    "cuisine": "Mì vằn thắn / Bún mọc",
+    "priceMin": 35000,
+    "priceMax": 55000,
+    "priceTier": "low",
+    "distanceKm": 1.1,
+    "openHour": 18.5,
+    "closeHour": 1.5,
+    "tags": [
+      "do-nuoc",
+      "an-nhanh",
+      "gia-re",
+      "gan-nha"
+    ],
+    "image": "./assets/pho-sang.jpg",
+    "reason": "Nước dùng ngọt thanh không ngấy, hợp đi ăn khuya sau giờ tan ca",
+    "parking": "Xe máy để trước quán",
+    "verified": false,
+    "status": "approved",
+    "submittedBy": "Thành viên cộng đồng",
+    "isSample": true,
+    "stats": {
+      "views": 79,
+      "goClicks": 28,
+      "returnYes": 13,
+      "returnMaybe": 2,
+      "returnNo": 0
+    },
+    "voucher": ""
   }
 ];
 
@@ -1349,7 +1461,7 @@ export const SEED_AUDIT_LOG = [
     "id": "log-1",
     "time": "Hôm nay, 08:15",
     "actor": "Admin",
-    "action": "Khởi tạo danh sách mẫu 29 quán (Quán ăn & Quán nước, Sáng / Trưa / Tối) tại phường Bắc Giang"
+    "action": "Khởi tạo danh sách mẫu 31 quán (Quán ăn & Quán nước, Sáng / Trưa / Chiều / Tối / Đêm) tại phường Bắc Giang"
   },
   {
     "id": "log-2",
