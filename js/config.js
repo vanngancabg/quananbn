@@ -10,6 +10,7 @@ export const DEFAULT_CONFIG = {
   antiRepeatDaysVip: 14,
   wheelMaxRerolls: 2,
   featureFlags: {
+    freeLaunchMode: true, // Giai đoạn đầu: mở miễn phí toàn bộ tính năng VIP & Chủ quán
     coupleMatch: true,
     swipeMode: true,
     ownerPortal: true,

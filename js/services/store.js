@@ -378,7 +378,12 @@ export function addAudit(action, actor) {
   state.auditLog = state.auditLog.slice(0, 40);
 }
 
+export function isFreeLaunchMode() {
+  return Boolean(state.config?.featureFlags?.freeLaunchMode);
+}
+
 export function isVipActive() {
+  if (isFreeLaunchMode()) return true;
   if (state.currentRole === 'vip' || state.currentRole === 'admin') return true;
   if (state.vipExpiresAt && state.vipExpiresAt > Date.now()) return true;
   return false;

@@ -15,6 +15,7 @@ import {
   getState,
   updateState,
   addAudit,
+  isFreeLaunchMode,
   isVipActive,
   canPublishDirectly,
   getAntiRepeatDays,
@@ -608,7 +609,83 @@ function openRoleSwitcherModal() {
 function openVipCheckoutModal(plan, kind = 'vip') {
   if (!requireLogin('Vui lòng đăng nhập hoặc đăng ký trước khi nâng cấp gói!', 'register')) return;
   const s = getState();
+  const freeMode = isFreeLaunchMode();
   const code = `AGHN-${kind.toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+  const applyUpgrade = () => {
+    updateState((st) => {
+      const acc = st.accounts.find((a) => a.id === st.currentUserId);
+      const uRow = st.users.find((u) => u.id === st.currentUserId);
+      if (kind === 'owner') {
+        st.ownerUpgraded = true;
+        if (st.currentRole !== 'admin') st.currentRole = 'owner';
+        if (acc) {
+          acc.ownerUpgraded = true;
+          if (acc.role !== 'admin') acc.role = 'owner';
+        }
+        if (uRow && uRow.role !== 'admin') uRow.role = 'owner';
+        addAudit(
+          freeMode
+            ? `Nâng cấp Chủ quán miễn phí (giai đoạn đầu)`
+            : `Kích hoạt gói nâng cấp Chủ quán (${plan.label}) — mã ${code}`
+        );
+      } else {
+        const days = freeMode ? 365 : plan.days;
+        const exp = Date.now() + days * 24 * 60 * 60 * 1000;
+        st.vipExpiresAt = exp;
+        if (st.currentRole === 'member' || st.currentRole === 'trusted') st.currentRole = 'vip';
+        if (acc) {
+          acc.vipExpiresAt = exp;
+          if (acc.role === 'member' || acc.role === 'trusted') acc.role = 'vip';
+        }
+        if (uRow && (uRow.role === 'member' || uRow.role === 'trusted')) uRow.role = 'vip';
+        addAudit(
+          freeMode
+            ? `Kích hoạt tài khoản VIP miễn phí (VIP đang phát triển - Free)`
+            : `Thanh toán tự động gói VIP ${plan.label} (${formatVND(plan.price)}) — mã ${code}`
+        );
+      }
+    });
+    if (kind === 'owner') ui.accountTab = 'owner';
+    closeModal();
+    showToast(
+      freeMode
+        ? (kind === 'owner' ? 'Đã nâng cấp tài khoản Chủ quán miễn phí!' : 'Đã kích hoạt tài khoản VIP miễn phí!')
+        : (kind === 'owner' ? 'Đã mở khóa gói nâng cấp Chủ quán!' : 'Chúc mừng! Tài khoản đã tự động lên VIP!'),
+      'success'
+    );
+    refreshChrome();
+    renderActiveView();
+  };
+
+  if (freeMode) {
+    openModal(`
+      <div class="modal-head">
+        <div>
+          <span class="badge badge-fresh" style="margin-bottom:6px">${kind === 'owner' ? 'Đang mở · Free' : 'VIP đang phát triển · Free'}</span>
+          <h3 class="modal-title">${kind === 'owner' ? 'Nâng cấp Chủ quán miễn phí' : 'Kích hoạt tài khoản VIP miễn phí'}</h3>
+        </div>
+        <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
+      </div>
+      <div style="text-align:center;padding:10px 0 14px">
+        <div style="font-size:32px;font-weight:800;color:var(--jade)" class="tabular">0đ</div>
+        <p style="font-size:13.5px;color:var(--ink-secondary);margin-top:6px;line-height:1.5">
+          ${kind === 'owner'
+            ? 'Giai đoạn đầu ưu tiên cộng đồng đóng góp, mở miễn phí toàn bộ quyền lợi <strong>Chủ quán</strong> (quản lý quán, gắn voucher, xem thống kê).'
+            : 'Hiện toàn bộ tính năng <strong>VIP</strong> đã được mở sẵn miễn phí cho mọi người dùng! Bấm xác nhận nếu bạn muốn gắn huy hiệu VIP trên tài khoản.'}
+        </p>
+        <p style="font-size:12px;color:var(--ink-muted);margin-top:8px">
+          (Giá dự kiến ở giai đoạn sau khi cộng đồng lớn mạnh: ${formatVND(plan.price)}/tháng)
+        </p>
+      </div>
+      <button class="btn btn-jade btn-lg btn-block" id="btn-free-activate" type="button">
+        ${kind === 'owner' ? 'Nâng cấp Chủ quán miễn phí ngay' : 'Kích hoạt huy hiệu VIP miễn phí'}
+      </button>
+    `);
+    document.getElementById('btn-free-activate')?.addEventListener('click', applyUpgrade);
+    return;
+  }
+
   openModal(`
     <div class="modal-head">
       <div>
@@ -653,36 +730,7 @@ function openVipCheckoutModal(plan, kind = 'vip') {
     <p style="font-size:12.5px;color:var(--ink-secondary);margin:12px 0">${escapeHtml(s.config.vietQr.note)}</p>
     <button class="btn btn-gold btn-block" id="btn-simulate-paid" type="button">Mô phỏng thanh toán thành công (tự kích hoạt)</button>
   `);
-  document.getElementById('btn-simulate-paid').addEventListener('click', () => {
-    updateState((st) => {
-      const acc = st.accounts.find((a) => a.id === st.currentUserId);
-      const uRow = st.users.find((u) => u.id === st.currentUserId);
-      if (kind === 'owner') {
-        st.ownerUpgraded = true;
-        if (st.currentRole !== 'admin') st.currentRole = 'owner';
-        if (acc) {
-          acc.ownerUpgraded = true;
-          if (acc.role !== 'admin') acc.role = 'owner';
-        }
-        if (uRow && uRow.role !== 'admin') uRow.role = 'owner';
-        addAudit(`Kích hoạt gói nâng cấp Chủ quán (${plan.label}) — mã ${code}`);
-      } else {
-        const exp = Date.now() + plan.days * 24 * 60 * 60 * 1000;
-        st.vipExpiresAt = exp;
-        if (st.currentRole === 'member' || st.currentRole === 'trusted') st.currentRole = 'vip';
-        if (acc) {
-          acc.vipExpiresAt = exp;
-          if (acc.role === 'member' || acc.role === 'trusted') acc.role = 'vip';
-        }
-        if (uRow && (uRow.role === 'member' || uRow.role === 'trusted')) uRow.role = 'vip';
-        addAudit(`Thanh toán tự động gói VIP ${plan.label} (${formatVND(plan.price)}) — mã ${code}`);
-      }
-    });
-    closeModal();
-    showToast(kind === 'owner' ? 'Đã mở khóa gói nâng cấp Chủ quán!' : 'Chúc mừng! Tài khoản đã tự động lên VIP!', 'success');
-    refreshChrome();
-    renderActiveView();
-  });
+  document.getElementById('btn-simulate-paid')?.addEventListener('click', applyUpgrade);
 }
 
 function getPlaceGalleryItems(place) {
@@ -1329,7 +1377,7 @@ function renderPickView() {
 
         ${vip && ui.filters.freshMode ? `
           <div class="field">
-            <label for="vip-days-select">Tùy chỉnh chống ngán (VIP)</label>
+            <label for="vip-days-select">Tùy chỉnh chống ngán ${isFreeLaunchMode() ? '(VIP đang phát triển · Free)' : '(VIP)'}</label>
             <select class="select" id="vip-days-select">
               <option value="7" ${antiDays === 7 ? 'selected' : ''}>Ẩn quán đi trong 7 ngày</option>
               <option value="14" ${antiDays === 14 ? 'selected' : ''}>Ẩn quán đi trong 14 ngày</option>
@@ -1550,7 +1598,7 @@ function renderPickView() {
         <div>
           <h3 style="font-size:19px;font-weight:800">Vòng quay may mắn</h3>
           <p style="font-size:13.5px;color:var(--ink-secondary);margin-top:2px" id="wheel-sub-info">
-            Chỉ quay trong <strong class="tabular">${Math.min(results.length, 8)}</strong> quán hợp bộ lọc · ${isVipActive() ? 'VIP không giới hạn lượt đổi' : `Còn <strong class="tabular" id="wheel-left-count">${left}</strong>/${maxRerolls} lượt quay đổi gió`}
+            Chỉ quay trong <strong class="tabular">${Math.min(results.length, 8)}</strong> quán hợp bộ lọc · ${isVipActive() ? (isFreeLaunchMode() ? 'VIP đang phát triển · Free — quay không giới hạn' : 'VIP không giới hạn lượt đổi') : `Còn <strong class="tabular" id="wheel-left-count">${left}</strong>/${maxRerolls} lượt quay đổi gió`}
           </p>
         </div>
         <div class="wheel-stage">
@@ -2296,6 +2344,7 @@ function renderSubmitView() {
 function renderVipView() {
   const root = document.getElementById('view-vip');
   const s = getState();
+  const freeMode = isFreeLaunchMode();
   const vip = isVipActive();
   const monthly = s.config.vipPlans[0];
   const ownerMonthly = s.config.ownerPlans[0];
@@ -2303,11 +2352,28 @@ function renderVipView() {
   root.innerHTML = `
     <div class="section-header">
       <div>
-        <h1 class="section-title">Nâng cấp trải nghiệm &amp; Quyền lợi Chủ quán</h1>
-        <p class="section-sub">Miễn phí tính năng cốt lõi · VIP giá chỉ bằng một ly cà phê mỗi tháng · Chủ quán miễn phí đăng tin</p>
+        <h1 class="section-title">${freeMode ? 'VIP đang phát triển — Miễn phí toàn bộ' : 'Nâng cấp trải nghiệm &amp; Quyền lợi Chủ quán'}</h1>
+        <p class="section-sub">${freeMode
+          ? 'Giai đoạn đầu ưu tiên cộng đồng đóng góp — mở <strong>FREE toàn bộ tính năng VIP &amp; Chủ quán</strong> cho tất cả mọi người'
+          : 'Miễn phí tính năng cốt lõi · VIP giá chỉ bằng một ly cà phê mỗi tháng · Chủ quán miễn phí đăng tin'}</p>
       </div>
-      ${vip ? '<span class="badge badge-gold">Bạn đang dùng quyền VIP</span>' : ''}
+      ${freeMode
+        ? '<span class="badge badge-fresh">VIP đang phát triển - Free</span>'
+        : (vip ? '<span class="badge badge-gold">Bạn đang dùng quyền VIP</span>' : '')}
     </div>
+
+    ${freeMode ? `
+      <div class="surface-card" style="margin-bottom:var(--space-4);background:var(--jade-soft);border-color:var(--jade-border)">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap">
+          <div>
+            <strong style="color:var(--jade);font-size:15px">Đang mở miễn phí giai đoạn đầu</strong>
+            <p style="font-size:13px;color:var(--ink-primary);margin-top:4px;line-height:1.5">
+              Toàn bộ tính năng VIP (chống ngán 7/14/30 ngày, lọc nâng cao, quay không giới hạn, chế độ Cặp đôi) và quyền lợi Chủ quán (gắn voucher, xem thống kê) đều đang <strong>0đ</strong> để khuyến khích mọi người cùng đóng góp quán ngon. Giai đoạn sau khi kho dữ liệu lớn mạnh mới thu phí nhẹ bằng một ly cà phê.
+            </p>
+          </div>
+          <span class="badge badge-gold">0đ giai đoạn đầu</span>
+        </div>
+      </div>` : ''}
 
     <div class="pricing-grid">
       <div class="plan-card">
@@ -2318,9 +2384,9 @@ function renderVipView() {
         <div class="plan-price tabular">0đ <span>/ mãi mãi</span></div>
         <ul class="plan-list">
           <li>Đủ Quán ăn &amp; Quán nước theo 5 khung giờ Sáng · Trưa · Chiều · Tối · Đêm</li>
-          <li>Lọc nhanh, quay may mắn (giới hạn lượt đổi), vuốt thẻ</li>
-          <li>Chống ngán mặc định ${s.config.antiRepeatDaysDefault} ngày</li>
-          <li>Đánh giá 3 câu, đóng góp quán mới (chờ duyệt)</li>
+          <li>${freeMode ? '<strong>Đang được mở miễn phí toàn bộ tính năng VIP</strong>' : 'Lọc nhanh, quay may mắn (giới hạn lượt đổi), vuốt thẻ'}</li>
+          <li>${freeMode ? 'Chống ngán tùy chỉnh 7 / 14 / 30 ngày' : `Chống ngán mặc định ${s.config.antiRepeatDaysDefault} ngày`}</li>
+          <li>Bình luận, chấm sao (Google), đóng góp quán mới (chờ duyệt)</li>
           <li>Có cơ hội được Admin chọn làm <strong>Thổ địa uy tín</strong></li>
         </ul>
         <button class="btn btn-secondary btn-block" disabled type="button">Gói mặc định</button>
@@ -2328,41 +2394,45 @@ function renderVipView() {
 
       <div class="plan-card featured">
         <div>
-          <span class="badge badge-gold">Được chọn nhiều</span>
+          <span class="badge ${freeMode ? 'badge-fresh' : 'badge-gold'}">${freeMode ? 'VIP đang phát triển - Free' : 'Được chọn nhiều'}</span>
           <h2 style="font-size:19px;font-weight:800;margin-top:8px">Tài khoản VIP</h2>
         </div>
-        <div class="plan-price tabular">${formatVND(monthly.price)} <span>/ tháng</span></div>
+        <div class="plan-price tabular">${freeMode ? '0đ <span>/ đang phát triển (Free)</span>' : `${formatVND(monthly.price)} <span>/ tháng</span>`}</div>
+        ${freeMode ? `<div style="font-size:12px;color:var(--ink-muted);margin-top:-6px">Giá dự kiến giai đoạn sau: <span class="tabular" style="text-decoration:line-through">${formatVND(monthly.price)}/tháng</span></div>` : ''}
         <ul class="plan-list">
-          <li>Tùy chỉnh chống ngán sâu (7 / 14 / 30 ngày)</li>
-          <li>Bộ lọc nâng cao: điều hòa, yên tĩnh, hợp trẻ nhỏ</li>
-          <li>Quay may mắn đổi gió không giới hạn</li>
-          <li>Chế độ <strong>Cặp đôi</strong> hai người cùng chọn quán</li>
+          <li>Tùy chỉnh chống ngán sâu (7 / 14 / 30 ngày) — <strong>đã mở sẵn</strong></li>
+          <li>Bộ lọc nâng cao: điều hòa, yên tĩnh, hợp trẻ nhỏ — <strong>đã mở sẵn</strong></li>
+          <li>Quay may mắn đổi gió không giới hạn — <strong>đã mở sẵn</strong></li>
+          <li>Chế độ <strong>Cặp đôi</strong> hai người cùng chọn quán — <strong>đã mở sẵn</strong></li>
           <li>Ưu đãi / Voucher độc quyền từ quán đối tác</li>
-          <li>Tự động kích hoạt qua VietQR (kết nối ở Giai đoạn 2)</li>
+          <li>${freeMode ? 'Chưa thu phí — sẽ kết nối VietQR tự động ở giai đoạn sau' : 'Tự động kích hoạt qua VietQR (kết nối ở Giai đoạn 2)'}</li>
         </ul>
-        <div style="display:flex;flex-direction:column;gap:8px">
-          ${s.config.vipPlans
-            .map(
-              (pl) => `<button class="btn ${pl.popular ? 'btn-gold' : 'btn-soft'} btn-sm btn-block vip-buy-btn" data-plan="${pl.id}" type="button">${pl.label} — ${formatVND(pl.price)} (${pl.note})</button>`
-            )
-            .join('')}
-        </div>
+        ${freeMode
+          ? `<button class="btn btn-jade btn-block vip-buy-btn" data-plan="${monthly.id}" type="button">${s.currentRole === 'vip' ? '✓ Bạn đang mang huy hiệu VIP (Free)' : 'Nâng cấp huy hiệu VIP miễn phí (0đ)'}</button>`
+          : `<div style="display:flex;flex-direction:column;gap:8px">
+              ${s.config.vipPlans
+                .map(
+                  (pl) => `<button class="btn ${pl.popular ? 'btn-gold' : 'btn-soft'} btn-sm btn-block vip-buy-btn" data-plan="${pl.id}" type="button">${pl.label} — ${formatVND(pl.price)} (${pl.note})</button>`
+                )
+                .join('')}
+            </div>`}
       </div>
 
       <div class="plan-card">
         <div>
-          <span class="badge badge-blue">Dành cho quán ăn</span>
+          <span class="badge badge-blue">${freeMode ? 'Dành cho quán ăn · Free' : 'Dành cho quán ăn'}</span>
           <h2 style="font-size:19px;font-weight:800;margin-top:8px">Tài khoản Chủ quán</h2>
         </div>
-        <div class="plan-price tabular">0đ <span>đăng tin cơ bản</span></div>
+        <div class="plan-price tabular">0đ <span>${freeMode ? '/ miễn phí trọn gói giai đoạn đầu' : 'đăng tin cơ bản'}</span></div>
+        ${freeMode ? `<div style="font-size:12px;color:var(--ink-muted);margin-top:-6px">Giá nâng cấp dự kiến sau: <span class="tabular" style="text-decoration:line-through">${formatVND(ownerMonthly.price)}/tháng</span></div>` : ''}
         <ul class="plan-list">
           <li><strong>Miễn phí đăng tin</strong>, cập nhật giờ bán, địa chỉ, ảnh</li>
-          <li>Gói nâng cấp chỉ <strong class="tabular">${formatVND(ownerMonthly.price)}/tháng</strong> (như VIP)</li>
-          <li>Tung voucher hút hội viên VIP tại địa phương</li>
+          <li>${freeMode ? '<strong>Miễn phí nâng cấp Cổng Chủ quán (0đ)</strong>' : `Gói nâng cấp chỉ <strong class="tabular">${formatVND(ownerMonthly.price)}/tháng</strong> (như VIP)`}</li>
+          <li>Tung voucher hút hội viên tại địa phương</li>
           <li>Xem thống kê lượt xem, lượt bấm chốt đi, tỷ lệ quay lại</li>
           <li>Gắn huy hiệu "Chính chủ xác minh"</li>
         </ul>
-        <button class="btn btn-primary btn-block" id="btn-owner-upgrade" type="button">Xem gói nâng cấp Chủ quán</button>
+        <button class="btn btn-primary btn-block" id="btn-owner-upgrade" type="button">${freeMode ? (s.currentRole === 'owner' ? 'Mở Cổng Chủ quán (Free)' : 'Nâng cấp Chủ quán miễn phí (0đ)') : 'Xem gói nâng cấp Chủ quán'}</button>
       </div>
     </div>
   `;
@@ -2375,6 +2445,11 @@ function renderVipView() {
   });
 
   root.querySelector('#btn-owner-upgrade')?.addEventListener('click', () => {
+    if (freeMode && s.currentRole === 'owner') {
+      ui.accountTab = 'owner';
+      switchView('account');
+      return;
+    }
     openVipCheckoutModal(s.config.ownerPlans[0], 'owner');
   });
 }
@@ -2909,13 +2984,13 @@ function renderAccountView() {
               </select>
             </div>
             <div class="field">
-              <label for="own-voucher">Voucher dành cho hội viên VIP ${s.ownerUpgraded ? '' : '(Cần gói nâng cấp)'}</label>
-              <input class="input" id="own-voucher" value="${escapeHtml(myPlace.voucher || '')}" placeholder="VD: Giảm 10% đơn từ 100k" ${s.ownerUpgraded ? '' : 'disabled'}>
+              <label for="own-voucher">Voucher dành cho hội viên ${s.ownerUpgraded || isFreeLaunchMode() ? (isFreeLaunchMode() ? '(Đang mở Free)' : '') : '(Cần gói nâng cấp)'}</label>
+              <input class="input" id="own-voucher" value="${escapeHtml(myPlace.voucher || '')}" placeholder="VD: Giảm 10% đơn từ 100k" ${s.ownerUpgraded || isFreeLaunchMode() ? '' : 'disabled'}>
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn btn-primary" id="own-save-btn" type="button">Lưu cập nhật quán</button>
-            ${!s.ownerUpgraded ? `<button class="btn btn-gold" id="own-buy-btn" type="button">Mở gói nâng cấp (${formatVND(s.config.ownerPlans[0].price)}/tháng)</button>` : ''}
+            ${!s.ownerUpgraded ? `<button class="btn btn-gold" id="own-buy-btn" type="button">${isFreeLaunchMode() ? 'Kích hoạt gói Chủ quán miễn phí (0đ)' : `Mở gói nâng cấp (${formatVND(s.config.ownerPlans[0].price)}/tháng)`}</button>` : ''}
           </div>
         </div>
       </div>`;
@@ -3140,6 +3215,7 @@ function renderAccountView() {
             </div>
           </div>
           <div class="chip-row">
+            <button class="chip ${s.config.featureFlags.freeLaunchMode ? 'active' : ''}" id="flag-free-launch" type="button">Mở Free VIP &amp; Chủ quán</button>
             <button class="chip ${s.config.featureFlags.swipeMode ? 'active' : ''}" id="flag-swipe" type="button">Bật Vuốt thẻ</button>
             <button class="chip ${s.config.featureFlags.coupleMatch ? 'active' : ''}" id="flag-couple" type="button">Bật Chế độ Cặp đôi</button>
             <button class="chip ${s.config.featureFlags.ownerPortal ? 'active' : ''}" id="flag-owner" type="button">Bật Cổng Chủ quán</button>
@@ -3159,6 +3235,7 @@ function renderAccountView() {
           </div>
         </div>`;
 
+      inner.querySelector('#flag-free-launch')?.addEventListener('click', (e) => e.currentTarget.classList.toggle('active'));
       inner.querySelector('#flag-swipe')?.addEventListener('click', (e) => e.currentTarget.classList.toggle('active'));
       inner.querySelector('#flag-couple')?.addEventListener('click', (e) => e.currentTarget.classList.toggle('active'));
       inner.querySelector('#flag-owner')?.addEventListener('click', (e) => e.currentTarget.classList.toggle('active'));
@@ -3166,14 +3243,16 @@ function renderAccountView() {
       inner.querySelector('#cfg-save-btn')?.addEventListener('click', () => {
         const days = Math.max(1, Number(inner.querySelector('#cfg-days').value) || 7);
         const vipPrice = Math.max(0, Number(inner.querySelector('#cfg-vip-price').value) || 29000);
+        const freeLaunch = inner.querySelector('#flag-free-launch').classList.contains('active');
         updateState((st) => {
           st.config.antiRepeatDaysDefault = days;
           st.config.vipPlans[0].price = vipPrice;
           st.config.ownerPlans[0].price = vipPrice;
+          st.config.featureFlags.freeLaunchMode = freeLaunch;
           st.config.featureFlags.swipeMode = inner.querySelector('#flag-swipe').classList.contains('active');
           st.config.featureFlags.coupleMatch = inner.querySelector('#flag-couple').classList.contains('active');
           st.config.featureFlags.ownerPortal = inner.querySelector('#flag-owner').classList.contains('active');
-          addAudit(`Cập nhật cấu hình động: chống ngán ${days} ngày, giá VIP ${formatVND(vipPrice)}`);
+          addAudit(`Cập nhật cấu hình: ${freeLaunch ? 'Mở Free VIP & Chủ quán' : 'Thu phí VIP'}, chống ngán ${days} ngày, giá dự kiến ${formatVND(vipPrice)}`);
         });
         showToast('Đã lưu cấu hình mới!', 'success');
         renderAccountView();
