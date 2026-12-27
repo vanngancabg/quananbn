@@ -1,0 +1,167 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// Collection reviews (ID: auto-generated) ->
+//   placeId: string (required, immutable, 1..80)
+//   placeName: string (required, 1..160)
+//   userId: string (required, immutable, equals request.auth.uid on create)
+//   authorName: string (required, 1..80)
+//   authorPhoto: string (optional, 0..500, https/http or empty)
+//   authorRole: string (required, immutable for non-admin, 'member'|'trusted'|'vip'|'owner'|'admin')
+//   rating: number (required, 0..5; 0 = quick 3-question survey without stars)
+//   comment: string (required, 0..400)
+//   willReturn: string (optional, ''|'yes'|'maybe'|'no')
+//   priceFeel: string (optional, ''|'dung-gia'|'hoi-re'|'tang-gia')
+//   parkingFeel: string (optional, ''|'de-do'|'hoi-chat'|'dong-gio-cao')
+//   createdAt: timestamp (required, immutable)
+//   updatedAt: timestamp (optional)
+//
+// Collection users (ID: Firebase Auth UID) ->
+//   uid: string (required, immutable, equals userId)
+//   displayName: string (required, 1..80)
+//   photoURL: string (optional, 0..500, https/http or empty)
+//   role: string (required, 'member' on create unless admin, immutable for non-admin)
+//   createdAt: timestamp (required, immutable)
+//   updatedAt: timestamp (optional)
+//
+// Access Matrix:
+// Collection reviews ->
+//   get, list: public (requested community restaurant reviews; contains NO email/phone/PII)
+//   create: signed-in user (userId == request.auth.uid, authorRole == 'member' unless isAdmin())
+//   update: review owner (userId == request.auth.uid) or isAdmin() (userId/placeId/createdAt/authorRole immutable)
+//   delete: review owner (userId == request.auth.uid) or isAdmin()
+// Collection users ->
+//   get: owner (uid == request.auth.uid) or isAdmin()
+//   list: isAdmin()
+//   create: owner (uid == request.auth.uid, role == 'member' unless isAdmin())
+//   update: owner (cannot modify uid, createdAt, role) or isAdmin() (cannot modify uid, createdAt)
+//   delete: owner or isAdmin()
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated()
+        && request.auth.token.email == 'vanngancabg@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isOptionalPhotoUrl(val) {
+      return val is string
+        && val.size() <= 500
+        && (val == '' || val.matches('^https://.*') || val.matches('^http://.*'));
+    }
+
+    function isValidRole(role) {
+      return role in ['member', 'trusted', 'vip', 'owner', 'admin'];
+    }
+
+    function isValidReview(data) {
+      return hasRequiredFields([
+          'placeId',
+          'placeName',
+          'userId',
+          'authorName',
+          'authorRole',
+          'rating',
+          'comment',
+          'createdAt'
+        ])
+        && hasOnlyAllowedFields([
+          'placeId',
+          'placeName',
+          'userId',
+          'authorName',
+          'authorPhoto',
+          'authorRole',
+          'rating',
+          'comment',
+          'willReturn',
+          'priceFeel',
+          'parkingFeel',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.placeId is string && data.placeId.size() >= 1 && data.placeId.size() <= 80
+        && data.placeName is string && data.placeName.size() >= 1 && data.placeName.size() <= 160
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && (!('authorPhoto' in data) || isOptionalPhotoUrl(data.authorPhoto))
+        && data.authorRole is string && isValidRole(data.authorRole)
+        && data.rating is number && data.rating >= 0 && data.rating <= 5
+        && data.comment is string && data.comment.size() <= 400
+        && (!('willReturn' in data) || data.willReturn in ['', 'yes', 'maybe', 'no'])
+        && (!('priceFeel' in data) || data.priceFeel in ['', 'dung-gia', 'hoi-re', 'tang-gia'])
+        && (!('parkingFeel' in data) || data.parkingFeel in ['', 'de-do', 'hoi-chat', 'dong-gio-cao'])
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidUser(data) {
+      return hasRequiredFields(['uid', 'displayName', 'role', 'createdAt'])
+        && hasOnlyAllowedFields(['uid', 'displayName', 'photoURL', 'role', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('photoURL' in data) || isOptionalPhotoUrl(data.photoURL))
+        && data.role is string && isValidRole(data.role)
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    match /reviews/{reviewId} {
+      allow get, list: if true;
+      allow create: if isAuthenticated()
+        && isValidReview(request.resource.data)
+        && request.resource.data.userId == request.auth.uid
+        && (request.resource.data.authorRole == 'member' || isAdmin())
+        && request.resource.data.createdAt == request.time
+        && !('updatedAt' in request.resource.data);
+      allow update: if isAuthenticated()
+        && isValidReview(request.resource.data)
+        && areImmutableFieldsUnchanged(['userId', 'placeId', 'createdAt', 'authorRole'])
+        && (resource.data.userId == request.auth.uid || isAdmin())
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isAuthenticated()
+        && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isOwner(userId)
+        && isValidUser(request.resource.data)
+        && request.resource.data.uid == userId
+        && (request.resource.data.role == 'member' || isAdmin())
+        && request.resource.data.createdAt == request.time
+        && !('updatedAt' in request.resource.data);
+      allow update: if isValidUser(request.resource.data)
+        && areImmutableFieldsUnchanged(['uid', 'createdAt'])
+        && ((isOwner(userId) && areImmutableFieldsUnchanged(['role'])) || isAdmin())
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

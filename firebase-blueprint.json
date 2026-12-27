@@ -1,0 +1,52 @@
+{
+  "entities": {
+    "Review": {
+      "title": "Review",
+      "description": "Đánh giá và bình luận công khai của người dùng có tài khoản cho một quán ăn/uống.",
+      "type": "object",
+      "properties": {
+        "placeId": { "type": "string", "description": "ID quán (bất biến)" },
+        "placeName": { "type": "string", "description": "Tên quán tại thời điểm đánh giá" },
+        "userId": { "type": "string", "description": "Firebase Auth UID của tác giả (bất biến)" },
+        "authorName": { "type": "string", "description": "Tên hiển thị công khai" },
+        "authorPhoto": { "type": "string", "description": "Ảnh đại diện HTTPS (tùy chọn)" },
+        "authorRole": { "type": "string", "enum": ["member", "trusted", "vip", "owner", "admin"] },
+        "rating": { "type": "number", "minimum": 0, "maximum": 5 },
+        "comment": { "type": "string", "maxLength": 400 },
+        "willReturn": { "type": "string", "enum": ["", "yes", "maybe", "no"] },
+        "priceFeel": { "type": "string", "enum": ["", "dung-gia", "hoi-re", "tang-gia"] },
+        "parkingFeel": { "type": "string", "enum": ["", "de-do", "hoi-chat", "dong-gio-cao"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["placeId", "placeName", "userId", "authorName", "authorRole", "rating", "comment", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Hồ sơ người dùng không chứa thông tin nhạy cảm (email/SĐT).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["member", "trusted", "vip", "owner", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "createdAt"]
+    }
+  },
+  "auth": {
+    "providers": ["google.com"]
+  },
+  "firestore": {
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Danh sách bình luận & đánh giá cộng đồng (đọc công khai, ghi/sửa/xóa qua Firebase Auth)."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Hồ sơ vai trò tài khoản (riêng tư theo UID hoặc Admin)."
+    }
+  }
+}

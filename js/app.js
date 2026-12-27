@@ -25,6 +25,8 @@ import {
   getAllFoodTypes,
   addCustomFoodType,
   getCurrentAccount,
+  saveActiveUserPersonalData,
+  loadUserPersonalData,
 } from './services/store.js';
 import {
   registerAccount,
@@ -57,6 +59,22 @@ import {
 import { LuckyWheel } from './modules/wheel.js';
 import { renderSwipeDeck } from './modules/swipe.js';
 import { renderCoupleMatch } from './modules/couple.js';
+import {
+  isFirebaseSignedIn,
+  isFirebaseAdminUser,
+  getFirebaseUser,
+  normalizeLocalhostUrl,
+  signInWithGoogle,
+  signOutFirebase,
+  watchFirebaseAuth,
+  syncFirebaseUserProfile,
+  subscribeAllReviews,
+  createCloudReview,
+  updateCloudReview,
+  deleteCloudReview,
+} from './services/firebase.js';
+
+const GOOGLE_ICON_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.6 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.2.8 3.9 1.5l2.6-2.5C16.8 3.4 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.8 9.1-9.2 0-.6-.1-1.1-.2-1.6H12z"/><path fill="#4285F4" d="M21.1 12.3c0-.6-.1-1.1-.2-1.6H12v3.9h5.5c-.2 1-1 2.4-2.4 3.2l3.1 2.4c1.8-1.7 2.9-4.2 2.9-7.9z"/><path fill="#FBBC05" d="M6 12c0-.7.1-1.4.4-2.1L3.3 7.5C2.8 8.8 2.5 10.4 2.5 12s.3 3.2.8 4.5l3.1-2.4c-.3-.7-.4-1.4-.4-2.1z"/><path fill="#34A853" d="M12 21.5c2.6 0 4.8-.9 6.4-2.4l-3.1-2.4c-.9.6-2 1-3.3 1-2.5 0-4.7-1.7-5.5-4L3.3 16c1.6 3.2 4.9 5.5 8.7 5.5z"/></svg>`;
 
 const ui = {
   view: 'pick',
@@ -64,6 +82,10 @@ const ui = {
   accountTab: 'history', // history | favorites | profile | owner | admin
   authTab: 'login', // login | register | forgot
   authError: '',
+  authExternalUrl: '',
+  cloudReviews: [],
+  cloudStatus: 'connecting', // connecting | live | offline
+  openDetailPlaceId: null,
   adminTab: 'pending', // pending | users | config | logs
   moreFiltersOpen: false,
   wheelRerollsUsed: 0,
@@ -148,9 +170,30 @@ function openModal(html) {
 }
 
 function closeModal() {
+  ui.openDetailPlaceId = null;
   const backdrop = document.getElementById('modal-backdrop');
   backdrop.classList.remove('open');
   backdrop.setAttribute('aria-hidden', 'true');
+}
+
+function getMergedReviews() {
+  const local = (getState().reviews || []).filter((r) => r.source !== 'cloud');
+  return [...ui.cloudReviews, ...local];
+}
+
+function getFirebaseReturnStats(place) {
+  const s = place.stats || {};
+  const cloudForPlace = ui.cloudReviews.filter((r) => r.placeId === place.id);
+  const cYes = cloudForPlace.filter((r) => r.willReturn === 'yes').length;
+  const cMaybe = cloudForPlace.filter((r) => r.willReturn === 'maybe').length;
+  const cNo = cloudForPlace.filter((r) => r.willReturn === 'no').length;
+  return getReturnRate({
+    stats: {
+      returnYes: (s.returnYes || 0) + cYes,
+      returnMaybe: (s.returnMaybe || 0) + cMaybe,
+      returnNo: (s.returnNo || 0) + cNo,
+    },
+  });
 }
 
 function getFilteredForPick() {
@@ -350,27 +393,50 @@ function openReviewModal(place, { returnToDetail = false } = {}) {
     });
   });
 
-  document.getElementById('rev-submit').addEventListener('click', () => {
+  document.getElementById('rev-submit').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
     const note = document.getElementById('rev-note').value.trim();
-    updateState((s) => {
-      const target = s.places.find((p) => p.id === place.id);
-      adjustReturnStat(target, null, willReturn);
-      s.reviews.unshift({
-        id: 'rev-' + Date.now(),
-        placeId: place.id,
-        placeName: place.name,
-        userId: s.currentUserId,
-        userRole: s.currentRole,
-        willReturn,
-        priceFeel,
-        parkingFeel,
-        note,
-        comment: note,
-        by: s.currentUserName,
-        at: Date.now(),
+    if (isFirebaseSignedIn()) {
+      btn.disabled = true;
+      btn.textContent = 'Đang gửi...';
+      try {
+        await createCloudReview({
+          placeId: place.id,
+          placeName: place.name,
+          rating: 0,
+          comment: note,
+          willReturn,
+          priceFeel,
+          parkingFeel,
+        });
+        showToast('Đã lưu đánh giá lên Firebase cho cả cộng đồng!', 'success');
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = 'Gửi đánh giá thực dụng';
+        showToast('Không gửi được đánh giá lên Firebase — vui lòng thử lại.', 'warn');
+        return;
+      }
+    } else {
+      updateState((s) => {
+        const target = s.places.find((p) => p.id === place.id);
+        adjustReturnStat(target, null, willReturn);
+        s.reviews.unshift({
+          id: 'rev-' + Date.now(),
+          placeId: place.id,
+          placeName: place.name,
+          userId: s.currentUserId,
+          userRole: s.currentRole,
+          willReturn,
+          priceFeel,
+          parkingFeel,
+          note,
+          comment: note,
+          by: s.currentUserName,
+          at: Date.now(),
+        });
       });
-    });
-    showToast('Cảm ơn bạn đã góp đánh giá thật cho cộng đồng!', 'success');
+      showToast('Đã lưu đánh giá tạm trên máy (đăng nhập Google để lưu thật).', 'success');
+    }
     renderActiveView();
     if (returnToDetail) {
       const fresh = getState().places.find((p) => p.id === place.id) || place;
@@ -677,8 +743,8 @@ function renderPlaceCard(place, { hero = false } = {}) {
   const days = getAntiRepeatDays(ui.filters.customDays);
   const open = isPlaceOpenNow(place);
   const fresh = getPlaceFreshStatus(place.id, days);
-  const rr = getReturnRate(place);
-  const revSum = getPlaceReviewSummary(s.reviews, place.id);
+  const rr = getFirebaseReturnStats(place);
+  const revSum = getPlaceReviewSummary(getMergedReviews(), place.id);
   const mainDish = getMainDishText(place, s.customFoodTypes);
   const hoursText = formatOpenHours(place);
   const returnText = rr ? `${rr.pct}% muốn quay lại` : 'Chưa có lượt đánh giá';
@@ -724,12 +790,21 @@ function renderDetailReviewsSection(container, placeId, uiState = { editingId: n
   const place = s.places.find((p) => p.id === placeId);
   if (!place || !container) return;
 
+  const fbSignedIn = isFirebaseSignedIn();
+  const fbUser = getFirebaseUser();
   const isGuest = s.currentRole === 'guest';
-  const isAdmin = s.currentRole === 'admin';
-  const placeReviews = (s.reviews || [])
+  const isAdmin = s.currentRole === 'admin' || isFirebaseAdminUser(fbUser);
+  const allReviews = getMergedReviews();
+  const placeReviews = allReviews
     .filter((r) => r.placeId === placeId)
-    .sort((a, b) => (b.at || 0) - (a.at || 0));
-  const summary = getPlaceReviewSummary(s.reviews, placeId);
+    .sort((a, b) => {
+      // Đưa bình luận thật trên Firebase lên trước bình luận mẫu
+      const aSample = a.isSample ? 1 : 0;
+      const bSample = b.isSample ? 1 : 0;
+      if (aSample !== bSample) return aSample - bSample;
+      return (b.at || 0) - (a.at || 0);
+    });
+  const summary = getPlaceReviewSummary(allReviews, placeId);
 
   const editingRev = uiState.editingId
     ? placeReviews.find((r) => r.id === uiState.editingId)
@@ -739,26 +814,38 @@ function renderDetailReviewsSection(container, placeId, uiState = { editingId: n
   const selectedReturn = editingRev ? (editingRev.willReturn || '') : (uiState.willReturn ?? 'yes');
   const draftComment = editingRev ? (editingRev.comment || editingRev.note || '') : '';
 
+  const cloudBadge = ui.cloudStatus === 'live'
+    ? '<span class="badge badge-fresh">● Đồng bộ Firebase</span>'
+    : ui.cloudStatus === 'offline'
+      ? '<span class="badge badge-neutral">Ngoại tuyến</span>'
+      : '<span class="badge badge-neutral">Đang kết nối...</span>';
+
   container.innerHTML = `
     <div class="review-section-head">
       <div>
-        <h4 class="review-section-title">Đánh giá &amp; bình luận (${summary.count})</h4>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <h4 class="review-section-title">Đánh giá &amp; bình luận (${summary.count})</h4>
+          ${cloudBadge}
+        </div>
         <p class="review-section-sub">
           ${summary.avg !== null
-            ? `<strong class="tabular" style="color:var(--gold-dark,#a66a00)">★ ${summary.avg.toFixed(1)}/5</strong> từ ${summary.ratedCount} lượt chấm sao`
+            ? `<strong class="tabular" style="color:var(--gold)">★ ${summary.avg.toFixed(1)}/5</strong> từ ${summary.ratedCount} lượt chấm sao`
             : 'Hãy là người đầu tiên chia sẻ cảm nhận thật về quán này'}
         </p>
       </div>
     </div>
 
-    ${isGuest
+    ${!fbSignedIn
       ? `
       <div class="review-login-prompt">
         <div>
-          <strong>Bạn đã ăn ở đây?</strong>
-          <p>Đăng nhập tài khoản để chấm sao, để lại bình luận và giúp cộng đồng chọn quán chuẩn hơn.</p>
+          <strong>${isGuest ? 'Bạn đã ăn ở đây?' : 'Đồng bộ bình luận thật lên Firebase'}</strong>
+          <p>${isGuest
+            ? 'Đăng nhập Google để chấm sao, bình luận lưu thật trên Firebase cho cả cộng đồng xem.'
+            : 'Bạn đang dùng tài khoản test cục bộ. Đăng nhập Google để bình luận lưu thật trên Firebase.'}</p>
+          ${ui.authExternalUrl ? `<a class="auth-link-btn" href="${escapeHtml(ui.authExternalUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:6px">Mở trên trình duyệt để đăng nhập Google ›</a>` : ''}
         </div>
-        <button class="btn btn-primary btn-sm" type="button" id="rev-login-btn">Đăng nhập để bình luận</button>
+        <button class="btn btn-google btn-sm" type="button" id="rev-google-btn">${GOOGLE_ICON_SVG}<span>Đăng nhập Google</span></button>
       </div>`
       : `
       <div class="review-composer">
@@ -790,21 +877,30 @@ function renderDetailReviewsSection(container, placeId, uiState = { editingId: n
     <div class="review-list">
       ${placeReviews.length
         ? placeReviews.map((r) => {
-            const isOwn = !isGuest && ((r.userId && r.userId === s.currentUserId) || (!r.userId && r.by === s.currentUserName));
-            const canDelete = isOwn || isAdmin;
+            const isCloud = r.source === 'cloud';
+            const isOwn = isCloud
+              ? Boolean(fbUser && r.userId === fbUser.uid)
+              : (!isGuest && ((r.userId && r.userId === s.currentUserId) || (!r.userId && r.by === s.currentUserName)));
+            const canDelete = isCloud
+              ? Boolean(fbUser && (r.userId === fbUser.uid || isFirebaseAdminUser(fbUser)))
+              : (isOwn || isAdmin);
             const bodyText = (r.comment ?? r.note ?? '').trim();
             const retLabel = r.willReturn === 'yes' ? 'Muốn quay lại' : r.willReturn === 'maybe' ? 'Phân vân' : r.willReturn === 'no' ? 'Không quay lại' : '';
             const priceLabel = getPriceFeelLabel(r.priceFeel);
             const parkLabel = getParkingFeelLabel(r.parkingFeel);
+            const avatarHtml = r.authorPhoto
+              ? `<img class="review-avatar-img" src="${escapeHtml(r.authorPhoto)}" alt="${escapeHtml(r.by || 'Thành viên')}" referrerpolicy="no-referrer">`
+              : `<div class="review-avatar" aria-hidden="true">${escapeHtml(getInitials(r.by || 'U'))}</div>`;
             return `
               <div class="review-item">
                 <div class="review-item-head">
-                  <div class="review-avatar" aria-hidden="true">${escapeHtml(getInitials(r.by || 'U'))}</div>
+                  ${avatarHtml}
                   <div class="review-author-meta">
                     <div class="review-author-line">
                       <strong>${escapeHtml(r.by || 'Thành viên')}</strong>
                       ${renderRoleBadge(r.userRole)}
                       ${isOwn ? '<span class="badge badge-neutral">Bạn</span>' : ''}
+                      ${r.isSample ? '<span class="badge badge-neutral">Mẫu</span>' : ''}
                     </div>
                     <div class="review-date-line tabular">
                       ${r.rating ? `<span class="review-stars" aria-label="${r.rating} trên 5 sao">${renderStarsText(r.rating)}</span> · ` : ''}
@@ -831,12 +927,11 @@ function renderDetailReviewsSection(container, placeId, uiState = { editingId: n
     </div>
   `;
 
-  // Sync top metrics inside the detail modal if present
   const updateDetailMetrics = () => {
     const freshPlace = getState().places.find((p) => p.id === placeId);
     if (!freshPlace) return;
-    const freshRr = getReturnRate(freshPlace);
-    const freshSum = getPlaceReviewSummary(getState().reviews, placeId);
+    const freshRr = getFirebaseReturnStats(freshPlace);
+    const freshSum = getPlaceReviewSummary(getMergedReviews(), placeId);
     const rrEl = document.getElementById('detail-metric-rr');
     const starEl = document.getElementById('detail-header-star');
     if (rrEl) {
@@ -852,12 +947,24 @@ function renderDetailReviewsSection(container, placeId, uiState = { editingId: n
     }
   };
 
-  container.querySelector('#rev-login-btn')?.addEventListener('click', () => {
-    closeModal();
-    requireLogin('Đăng nhập để chấm sao và bình luận về quán!');
+  container.querySelector('#rev-google-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const user = await signInWithGoogle();
+      if (user) {
+        ui.authExternalUrl = '';
+        showToast(`Xin chào ${user.displayName || 'bạn'}! Bạn có thể bình luận ngay.`, 'success');
+      }
+    } catch (err) {
+      if (err.needsExternalBrowser) ui.authExternalUrl = normalizeLocalhostUrl() || '';
+      showToast(err.message || 'Không đăng nhập được bằng Google.', 'warn');
+      btn.disabled = false;
+      renderDetailReviewsSection(container, placeId, uiState);
+    }
   });
 
-  if (!isGuest) {
+  if (fbSignedIn) {
     let curRating = selectedRating;
     let curReturn = selectedReturn;
     const starBtns = container.querySelectorAll('[data-star]');
@@ -894,55 +1001,63 @@ function renderDetailReviewsSection(container, placeId, uiState = { editingId: n
       renderDetailReviewsSection(container, placeId, uiState);
     });
 
-    container.querySelector('#detail-rev-submit')?.addEventListener('click', () => {
+    container.querySelector('#detail-rev-submit')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
       const text = (textEl?.value || '').trim();
       if (!text) {
         showToast('Hãy nhập nội dung bình luận trước khi gửi nhé!', 'warn');
         textEl?.focus();
         return;
       }
-      if (editingRev) {
-        updateState((st) => {
-          const targetPlace = st.places.find((p) => p.id === placeId);
-          const targetRev = (st.reviews || []).find((r) => r.id === editingRev.id);
-          if (!targetRev) return;
-          adjustReturnStat(targetPlace, targetRev.willReturn, curReturn);
-          targetRev.rating = curRating;
-          targetRev.comment = text;
-          targetRev.note = text;
-          targetRev.willReturn = curReturn;
-          targetRev.updatedAt = Date.now();
-        });
-        showToast('Đã cập nhật bình luận của bạn!', 'success');
-        uiState.editingId = null;
-        uiState.rating = 5;
-        uiState.willReturn = 'yes';
-      } else {
-        updateState((st) => {
-          const targetPlace = st.places.find((p) => p.id === placeId);
-          adjustReturnStat(targetPlace, null, curReturn);
-          if (!Array.isArray(st.reviews)) st.reviews = [];
-          st.reviews.unshift({
-            id: 'rev-' + Date.now(),
-            placeId,
-            placeName: place.name,
-            userId: st.currentUserId,
-            userRole: st.currentRole,
-            by: st.currentUserName,
+      btn.disabled = true;
+      btn.textContent = editingRev ? 'Đang lưu...' : 'Đang gửi...';
+      try {
+        if (editingRev && editingRev.source === 'cloud') {
+          await updateCloudReview(editingRev.id, {
             rating: curRating,
             comment: text,
-            note: text,
             willReturn: curReturn,
-            at: Date.now(),
           });
-        });
-        showToast('Đã đăng bình luận — cảm ơn bạn đóng góp cho cộng đồng!', 'success');
-        uiState.rating = 5;
-        uiState.willReturn = 'yes';
+          showToast('Đã cập nhật bình luận trên Firebase!', 'success');
+          uiState.editingId = null;
+          uiState.rating = 5;
+          uiState.willReturn = 'yes';
+        } else if (editingRev) {
+          updateState((st) => {
+            const targetPlace = st.places.find((p) => p.id === placeId);
+            const targetRev = (st.reviews || []).find((r) => r.id === editingRev.id);
+            if (!targetRev) return;
+            adjustReturnStat(targetPlace, targetRev.willReturn, curReturn);
+            targetRev.rating = curRating;
+            targetRev.comment = text;
+            targetRev.note = text;
+            targetRev.willReturn = curReturn;
+            targetRev.updatedAt = Date.now();
+          });
+          showToast('Đã cập nhật bình luận!', 'success');
+          uiState.editingId = null;
+          uiState.rating = 5;
+          uiState.willReturn = 'yes';
+        } else {
+          await createCloudReview({
+            placeId,
+            placeName: place.name,
+            rating: curRating,
+            comment: text,
+            willReturn: curReturn,
+          });
+          showToast('Đã đăng bình luận lên Firebase cho cả cộng đồng!', 'success');
+          uiState.rating = 5;
+          uiState.willReturn = 'yes';
+        }
+        updateDetailMetrics();
+        renderDetailReviewsSection(container, placeId, uiState);
+        renderActiveView();
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = editingRev ? 'Lưu chỉnh sửa' : 'Gửi bình luận';
+        showToast('Không thể lưu bình luận lúc này — thử lại sau ít giây nhé.', 'warn');
       }
-      updateDetailMetrics();
-      renderDetailReviewsSection(container, placeId, uiState);
-      renderActiveView();
     });
   }
 
@@ -955,25 +1070,39 @@ function renderDetailReviewsSection(container, placeId, uiState = { editingId: n
   });
 
   container.querySelectorAll('[data-rev-del]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const revId = btn.dataset.revDel;
-      updateState((st) => {
-        const idx = (st.reviews || []).findIndex((r) => r.id === revId);
-        if (idx < 0) return;
-        const removed = st.reviews[idx];
-        const targetPlace = st.places.find((p) => p.id === placeId);
-        adjustReturnStat(targetPlace, removed.willReturn, null);
-        st.reviews.splice(idx, 1);
-        if (st.currentRole === 'admin' && removed.userId !== st.currentUserId) {
-          addAudit(`Admin xóa bình luận của "${removed.by}" tại quán "${place.name}"`);
+      const targetRev = placeReviews.find((r) => r.id === revId);
+      if (!targetRev) return;
+      if (targetRev.source === 'cloud') {
+        btn.disabled = true;
+        try {
+          await deleteCloudReview(revId);
+          showToast('Đã xóa bình luận trên Firebase.');
+        } catch (err) {
+          btn.disabled = false;
+          showToast('Không thể xóa bình luận — kiểm tra quyền hoặc mạng.', 'warn');
+          return;
         }
-      });
+      } else {
+        updateState((st) => {
+          const idx = (st.reviews || []).findIndex((r) => r.id === revId);
+          if (idx < 0) return;
+          const removed = st.reviews[idx];
+          const targetPlace = st.places.find((p) => p.id === placeId);
+          adjustReturnStat(targetPlace, removed.willReturn, null);
+          st.reviews.splice(idx, 1);
+          if (st.currentRole === 'admin' && removed.userId !== st.currentUserId) {
+            addAudit(`Admin xóa bình luận của "${removed.by}" tại quán "${place.name}"`);
+          }
+        });
+        showToast('Đã xóa bình luận.');
+      }
       if (uiState.editingId === revId) {
         uiState.editingId = null;
         uiState.rating = 5;
         uiState.willReturn = 'yes';
       }
-      showToast('Đã xóa bình luận.');
       updateDetailMetrics();
       renderDetailReviewsSection(container, placeId, uiState);
       renderActiveView();
@@ -983,9 +1112,10 @@ function renderDetailReviewsSection(container, placeId, uiState = { editingId: n
 
 function openPlaceDetailModal(place) {
   const s = getState();
+  ui.openDetailPlaceId = place.id;
   const open = isPlaceOpenNow(place);
-  const rr = getReturnRate(place);
-  const revSum = getPlaceReviewSummary(s.reviews, place.id);
+  const rr = getFirebaseReturnStats(place);
+  const revSum = getPlaceReviewSummary(getMergedReviews(), place.id);
   const fav = s.favorites.includes(place.id);
   const vip = isVipActive();
   const galleryItems = getPlaceGalleryItems(place);
@@ -2288,6 +2418,17 @@ function renderGuestAuthView(root) {
       </div>
 
       <div class="surface-card">
+        <div class="google-auth-box">
+          <div style="font-size:13.5px;font-weight:700;color:var(--ink-primary)">Đăng nhập nhanh (đồng bộ Firebase)</div>
+          <p style="font-size:12.5px;color:var(--ink-secondary);margin-top:2px">Bình luận, chấm sao &amp; chỉnh sửa của bạn sẽ lưu thật cho cả cộng đồng.</p>
+          <button class="btn btn-google btn-lg btn-block" id="btn-google-signin" type="button" style="margin-top:10px">
+            ${GOOGLE_ICON_SVG}
+            <span>Đăng nhập bằng Google</span>
+          </button>
+          ${ui.authExternalUrl ? `<a class="auth-link-btn" href="${escapeHtml(ui.authExternalUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:8px">Mở trên trình duyệt để đăng nhập Google ›</a>` : ''}
+        </div>
+        <div class="auth-or"><span>hoặc tài khoản test cục bộ</span></div>
+
         <div class="auth-tabs" role="tablist">
           <button class="auth-tab ${ui.authTab === 'login' ? 'active' : ''}" data-authtab="login" type="button">Đăng nhập</button>
           <button class="auth-tab ${ui.authTab === 'register' ? 'active' : ''}" data-authtab="register" type="button">Đăng ký</button>
@@ -2393,6 +2534,25 @@ function renderGuestAuthView(root) {
   `;
 
   bindPasswordToggles(root);
+
+  root.querySelector('#btn-google-signin')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    ui.authError = '';
+    btn.disabled = true;
+    try {
+      const user = await signInWithGoogle();
+      if (user) {
+        ui.authExternalUrl = '';
+        showToast(`Xin chào ${user.displayName || 'bạn'}! Đã đăng nhập bằng Google.`, 'success');
+      }
+    } catch (err) {
+      ui.authError = err.message || 'Không thể đăng nhập bằng Google.';
+      if (err.needsExternalBrowser) {
+        ui.authExternalUrl = normalizeLocalhostUrl() || '';
+      }
+      renderAccountView();
+    }
+  });
 
   root.querySelectorAll('[data-authtab]').forEach((b) => {
     b.addEventListener('click', () => {
@@ -2515,7 +2675,7 @@ function renderAccountView() {
   const vipExpLabel = s.vipExpiresAt && s.vipExpiresAt > Date.now()
     ? `Hạn VIP: ${formatDateVi(s.vipExpiresAt)}`
     : '';
-  const reviewCount = (s.reviews || []).filter(
+  const reviewCount = getMergedReviews().filter(
     (r) => (r.userId && r.userId === s.currentUserId) || (!r.userId && r.by === s.currentUserName)
   ).length;
   const contribCount = acc?.contributions || 0;
@@ -2550,7 +2710,14 @@ function renderAccountView() {
     <div id="account-tab-body"></div>
   `;
 
-  root.querySelector('#acc-logout-btn')?.addEventListener('click', () => {
+  root.querySelector('#acc-logout-btn')?.addEventListener('click', async () => {
+    if (isFirebaseSignedIn()) {
+      try {
+        await signOutFirebase();
+      } catch {
+        // Bỏ qua lỗi mạng khi đăng xuất cục bộ
+      }
+    }
     logoutAccount();
     ui.authTab = 'login';
     ui.authError = '';
@@ -3121,6 +3288,88 @@ function init() {
 
   refreshChrome();
   renderActiveView();
+
+  // Đồng bộ tài khoản Google qua Firebase Auth
+  try {
+    watchFirebaseAuth(async (user) => {
+      if (user) {
+        const profile = await syncFirebaseUserProfile(user);
+        updateState((st) => {
+          if (st.currentUserId && st.currentUserId !== user.uid) {
+            saveActiveUserPersonalData(st);
+          }
+          st.currentUserId = user.uid;
+          st.currentRole = profile?.role || (isFirebaseAdminUser(user) ? 'admin' : 'member');
+          st.currentUserName = profile?.displayName || user.displayName || 'Thành viên';
+          st.authProvider = 'firebase';
+          st.photoURL = profile?.photoURL || user.photoURL || '';
+          loadUserPersonalData(st, user.uid);
+        });
+        refreshChrome();
+        renderActiveView();
+        if (ui.openDetailPlaceId) {
+          const panel = document.getElementById('detail-reviews-panel');
+          if (panel) renderDetailReviewsSection(panel, ui.openDetailPlaceId);
+        }
+      } else if (getState().authProvider === 'firebase') {
+        logoutAccount();
+        updateState((st) => { st.authProvider = null; st.photoURL = ''; });
+        refreshChrome();
+        renderActiveView();
+        if (ui.openDetailPlaceId) {
+          const panel = document.getElementById('detail-reviews-panel');
+          if (panel) renderDetailReviewsSection(panel, ui.openDetailPlaceId);
+        }
+      }
+    });
+  } catch (err) {
+    console.warn('Firebase Auth init skipped:', err);
+  }
+
+  // Lắng nghe bình luận & đánh giá theo thời gian thực từ Firestore
+  try {
+    subscribeAllReviews(
+      (list) => {
+        ui.cloudReviews = list;
+        ui.cloudStatus = 'live';
+        if (ui.view === 'pick' || ui.view === 'explore') {
+          renderActiveView();
+        }
+        if (ui.openDetailPlaceId) {
+          const panel = document.getElementById('detail-reviews-panel');
+          if (panel && !document.activeElement?.matches?.('#detail-rev-text')) {
+            renderDetailReviewsSection(panel, ui.openDetailPlaceId);
+          }
+          const freshPlace = getState().places.find((p) => p.id === ui.openDetailPlaceId);
+          if (freshPlace) {
+            const rr = getFirebaseReturnStats(freshPlace);
+            const sum = getPlaceReviewSummary(getMergedReviews(), freshPlace.id);
+            const rrEl = document.getElementById('detail-metric-rr');
+            const starEl = document.getElementById('detail-header-star');
+            if (rrEl) rrEl.textContent = rr ? `${rr.pct}% (${rr.total})` : 'Chưa có';
+            if (starEl) {
+              if (sum.avg !== null) {
+                starEl.textContent = `★ ${sum.avg.toFixed(1)} (${sum.ratedCount})`;
+                starEl.hidden = false;
+              } else {
+                starEl.hidden = true;
+              }
+            }
+          }
+        }
+      },
+      () => {
+        ui.cloudStatus = 'offline';
+        if (ui.openDetailPlaceId) {
+          const panel = document.getElementById('detail-reviews-panel');
+          if (panel) renderDetailReviewsSection(panel, ui.openDetailPlaceId);
+        }
+      }
+    );
+  } catch (err) {
+    ui.cloudStatus = 'offline';
+    console.warn('Firestore realtime reviews skipped:', err);
+  }
 }
 
 init();

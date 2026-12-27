@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "an-gi-hom-nay-bg",
+    "production": "an-gi-hom-nay-bg"
+  }
+}

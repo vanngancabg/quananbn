@@ -1954,3 +1954,57 @@
   border-radius: var(--radius-md);
 }
 
+/* ==================== GOOGLE AUTH & FIREBASE UI ==================== */
+.btn-google {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: #fff;
+  color: var(--ink-primary);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 1px 2px rgba(31, 26, 23, 0.06);
+  font-weight: 700;
+}
+
+.btn-google:hover {
+  background: var(--bg-surface-warm);
+  border-color: #CFC4BA;
+}
+
+.google-auth-box {
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-warm);
+  border: 1px solid var(--border);
+  text-align: center;
+}
+
+.auth-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.auth-or::before,
+.auth-or::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.review-avatar-img {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+
