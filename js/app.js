@@ -215,11 +215,12 @@ function choosePlace(place) {
     </p>
     <div class="place-reason" style="margin-bottom:14px">${escapeHtml(place.reason)}</div>
     <p style="font-size:13px;color:var(--ink-secondary);margin-bottom:14px">
-      Gửi xe: <strong>${escapeHtml(place.parking)}</strong> · Giờ bán: <strong class="tabular">${formatHour(place.openHour)} - ${formatHour(place.closeHour)}</strong>
+      Gửi xe: <strong>${escapeHtml(place.parking)}</strong> · Giờ bán: <strong class="tabular">${formatHour(place.openHour)} - ${formatHour(place.closeHour)}</strong>${place.phone ? ` · SĐT: <strong class="tabular">${escapeHtml(place.phone)}</strong>` : ''}
     </p>
     ${place.voucher ? `<div class="place-voucher" style="margin-bottom:14px">Ưu đãi VIP: ${escapeHtml(place.voucher)}</div>` : ''}
     <div style="display:flex;flex-direction:column;gap:8px">
       <a class="btn btn-primary btn-block" href="${getMapsUrl(place)}" target="_blank" rel="noopener noreferrer">${hasExactPin ? 'Mở Google Maps tới đúng vị trí ghim' : 'Mở Google Maps chỉ đường'}</a>
+      ${place.phone ? `<a class="btn btn-jade btn-block" href="tel:${escapeHtml(String(place.phone).replace(/[^\d+]/g, ''))}">Gọi liên hệ quán (${escapeHtml(place.phone)})</a>` : ''}
       <button class="btn btn-secondary btn-block" type="button" id="modal-open-review">Ăn xong rồi? Đánh giá 3 câu nhanh</button>
     </div>
     ${getState().currentRole === 'guest'
@@ -1165,16 +1166,21 @@ function renderSubmitView() {
           </div>
         </div>
 
+        <div class="field">
+          <label for="sub-address">Địa chỉ quán *</label>
+          <input class="input" id="sub-address" required placeholder="VD: Số 125 Hùng Vương, phường Bắc Giang">
+        </div>
+
         <div class="form-grid cols-2">
-          <div class="field">
-            <label for="sub-address">Địa chỉ quán *</label>
-            <input class="input" id="sub-address" required placeholder="VD: Số 125 Hùng Vương, phường Bắc Giang">
-          </div>
           <div class="field">
             <label for="sub-parking">Chỗ để xe *</label>
             <select class="select" id="sub-parking">
               ${PARKING_OPTIONS.map((pk) => `<option value="${pk.id}">${escapeHtml(pk.label)}</option>`).join('')}
             </select>
+          </div>
+          <div class="field">
+            <label for="sub-phone">Số điện thoại liên hệ (không bắt buộc)</label>
+            <input class="input tabular" id="sub-phone" type="tel" placeholder="VD: 0912 345 678">
           </div>
         </div>
 
@@ -1534,6 +1540,13 @@ function renderSubmitView() {
     const name = root.querySelector('#sub-name').value.trim();
     const cuisine = root.querySelector('#sub-cuisine').value.trim();
     const address = root.querySelector('#sub-address').value.trim();
+    const phoneRaw = root.querySelector('#sub-phone').value.trim();
+    const phoneDigits = phoneRaw.replace(/[^\d+]/g, '');
+    if (phoneRaw && !/^(?:0|\+84)\d{8,10}$/.test(phoneDigits)) {
+      showToast('Số điện thoại liên hệ chưa đúng định dạng (hoặc để trống nếu không biết).', 'warn');
+      root.querySelector('#sub-phone').focus();
+      return;
+    }
     const street = inferStreetFromAddress(address, area);
     const parkingId = root.querySelector('#sub-parking').value;
     const parkingObj = PARKING_OPTIONS.find((pk) => pk.id === parkingId) || PARKING_OPTIONS[0];
@@ -1577,6 +1590,7 @@ function renderSubmitView() {
         areaId: st.currentAreaId,
         street,
         address,
+        phone: phoneRaw,
         venueType,
         slots: selectedSlots,
         foodTypes: selectedFoodTypes,
@@ -2189,6 +2203,10 @@ function renderAccountView() {
             <label for="own-reason">Mô tả ngắn / món nổi bật</label>
             <input class="input" id="own-reason" value="${escapeHtml(myPlace.reason)}">
           </div>
+          <div class="field">
+            <label for="own-phone">Số điện thoại liên hệ (không bắt buộc)</label>
+            <input class="input tabular" id="own-phone" type="tel" value="${escapeHtml(myPlace.phone || '')}" placeholder="VD: 0912 345 678">
+          </div>
           <div class="form-grid cols-2">
             <div class="field">
               <label for="own-parking">Chỗ để xe</label>
@@ -2217,6 +2235,7 @@ function renderAccountView() {
     });
     body.querySelector('#own-save-btn')?.addEventListener('click', () => {
       const reason = body.querySelector('#own-reason').value.trim();
+      const phone = body.querySelector('#own-phone').value.trim();
       const parkingId = body.querySelector('#own-parking').value;
       const parkingObj = PARKING_OPTIONS.find((pk) => pk.id === parkingId) || PARKING_OPTIONS[0];
       const voucher = body.querySelector('#own-voucher').value.trim();
@@ -2225,6 +2244,7 @@ function renderAccountView() {
         const target = st.places.find((p) => p.id === myPlace.id);
         if (target) {
           target.reason = reason;
+          target.phone = phone;
           target.parking = parkingObj.label;
           if (parkingObj.hasCar && !target.tags.includes('do-o-to')) target.tags.push('do-o-to');
           if (!parkingObj.hasCar) target.tags = target.tags.filter((t) => t !== 'do-o-to');
@@ -2284,7 +2304,7 @@ function renderAccountView() {
             <div class="row-item" style="align-items:flex-start">
               <div class="row-main">
                 <div class="row-title">${escapeHtml(p.name)}</div>
-                <div class="row-sub">${getVenueTypeLabel(p.venueType)} · ${escapeHtml((p.foodTypes || []).map((id) => getFoodTypeLabel(id, s.customFoodTypes)).join(', ') || 'Chưa phân loại')} · ${escapeHtml(p.address || p.street)} · ${formatPriceRange(p)} · Gửi bởi ${escapeHtml(p.submittedBy)}</div>
+                <div class="row-sub">${getVenueTypeLabel(p.venueType)} · ${escapeHtml((p.foodTypes || []).map((id) => getFoodTypeLabel(id, s.customFoodTypes)).join(', ') || 'Chưa phân loại')} · ${escapeHtml(p.address || p.street)}${p.phone ? ` · SĐT: ${escapeHtml(p.phone)}` : ''} · ${formatPriceRange(p)} · Gửi bởi ${escapeHtml(p.submittedBy)}</div>
                 <div class="row-sub" style="color:var(--ink-primary)">${escapeHtml(p.reason)}</div>
                 <div class="admin-thumb-strip">
                   ${thumbs.map((t) => `<div class="admin-thumb-item"><img src="${t.src}" alt="${t.label} của ${escapeHtml(p.name)}"><span>${t.label}</span></div>`).join('')}
