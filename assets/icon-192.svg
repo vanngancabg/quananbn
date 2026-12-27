@@ -1,14 +1,120 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" fill="none">
-  <rect width="192" height="192" rx="44" fill="url(#g)"/>
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="192" y2="192" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#E8643B"/>
-      <stop offset="1" stop-color="#C23E1B"/>
+    <!-- Nền sơn mài đỏ gạch ấm -->
+    <linearGradient id="bgLacquer" x1="16" y1="12" x2="176" y2="180" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#EE6E3E"/>
+      <stop offset="0.52" stop-color="#D44522"/>
+      <stop offset="1" stop-color="#9E2B12"/>
     </linearGradient>
+    <radialGradient id="topGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(56 40) rotate(42) scale(130 110)">
+      <stop offset="0" stop-color="#FFB992" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#FFB992" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Bát gốm sứ kem -->
+    <linearGradient id="bowlBody" x1="44" y1="108" x2="152" y2="156" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFDF9"/>
+      <stop offset="0.62" stop-color="#F6ECE1"/>
+      <stop offset="1" stop-color="#E4D1BD"/>
+    </linearGradient>
+    <linearGradient id="brothGold" x1="50" y1="102" x2="142" y2="115" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F3B852"/>
+      <stop offset="0.55" stop-color="#E08F2E"/>
+      <stop offset="1" stop-color="#C9731C"/>
+    </linearGradient>
+    <linearGradient id="bowlFoot" x1="72" y1="150" x2="120" y2="162" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F3E6D8"/>
+      <stop offset="1" stop-color="#D7BEAA"/>
+    </linearGradient>
+
+    <!-- Đôi đũa tre vàng & sơn mài ngà -->
+    <linearGradient id="chopBack" x1="164" y1="32" x2="72" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFE7AB"/>
+      <stop offset="0.48" stop-color="#E6AC47"/>
+      <stop offset="1" stop-color="#BA7A1B"/>
+    </linearGradient>
+    <linearGradient id="chopFront" x1="170" y1="54" x2="76" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFDF8"/>
+      <stop offset="0.55" stop-color="#F8E1BC"/>
+      <stop offset="1" stop-color="#DFB170"/>
+    </linearGradient>
+    <linearGradient id="chopBand" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#70381C"/>
+      <stop offset="1" stop-color="#4A210F"/>
+    </linearGradient>
+
+    <!-- Hơi nóng mềm -->
+    <linearGradient id="steamGrad" x1="0" y1="84" x2="0" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFF6EB" stop-opacity="0.92"/>
+      <stop offset="1" stop-color="#FFF6EB" stop-opacity="0.15"/>
+    </linearGradient>
+
+    <!-- Đổ bóng nhẹ cho đôi đũa & bát -->
+    <filter id="softShadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="5" stdDeviation="5" flood-color="#4F1406" flood-opacity="0.28"/>
+    </filter>
+    <clipPath id="squircleClip">
+      <rect width="192" height="192" rx="44"/>
+    </clipPath>
   </defs>
-  <path d="M40 98h112c0 31-24.5 54-56 54s-56-23-56-54Z" fill="#FFFDF9"/>
-  <path d="M64 150h64" stroke="#F4D8C6" stroke-width="8" stroke-linecap="round"/>
-  <path d="M74 78c0-10 8-12 8-22M96 74c0-10 8-12 8-22M118 78c0-10 8-12 8-22" stroke="#FFF3EB" stroke-width="8" stroke-linecap="round"/>
-  <circle cx="76" cy="96" r="10" fill="#1F7A5A"/>
-  <circle cx="114" cy="96" r="9" fill="#E8A935"/>
+
+  <g clip-path="url(#squircleClip)">
+    <!-- Nền -->
+    <rect width="192" height="192" rx="44" fill="url(#bgLacquer)"/>
+    <rect width="192" height="192" rx="44" fill="url(#topGlow)"/>
+    <rect x="3" y="3" width="186" height="186" rx="41" stroke="#FFF4E6" stroke-opacity="0.22" stroke-width="2.5"/>
+
+    <!-- Làn hơi nóng mảnh bay lên bên trái -->
+    <path d="M58 84c-5-8 5-16 0-24s-4-14 2-20" stroke="url(#steamGrad)" stroke-width="5.5" stroke-linecap="round"/>
+    <path d="M77 80c-4-9 6-17 1-26s-3-14 3-20" stroke="url(#steamGrad)" stroke-width="4.5" stroke-linecap="round" opacity="0.82"/>
+
+    <!-- Bóng đổ nhẹ bên dưới bát -->
+    <ellipse cx="96" cy="166" rx="42" ry="6" fill="#4A1205" opacity="0.32"/>
+
+    <!-- Miệng bát phía sau (trước khi đặt đũa vào) -->
+    <ellipse cx="96" cy="108" rx="60" ry="13.5" fill="#F2E4D5"/>
+    <ellipse cx="96" cy="108.5" rx="52" ry="9.5" fill="url(#brothGold)"/>
+
+    <!-- Lá rau thơm xanh & hạt mè vàng điểm nhẹ -->
+    <g transform="translate(65 103) rotate(-18)">
+      <path d="M0 0C5-9 17-9 22 0C16 7 6 7 0 0Z" fill="#238460"/>
+      <path d="M3 0C9-2 15-1 19 0" stroke="#A7E0C7" stroke-width="1.6" stroke-linecap="round" opacity="0.8"/>
+    </g>
+    <circle cx="57" cy="108" r="2.8" fill="#FFE6A8" opacity="0.9"/>
+
+    <!-- Đôi đũa tinh xảo (biểu tượng chính) -->
+    <g filter="url(#softShadow)">
+      <!-- Chiếc đũa sau (tre vàng) -->
+      <path d="M72.9 104.7L156.6 29.9L163.4 38.1L75.1 107.3Z" fill="url(#chopBack)"/>
+      <path d="M151.6 34.4L156.6 29.9L163.4 38.1L158.1 42.2Z" fill="url(#chopBand)"/>
+      <path d="M138.2 46.4L145.7 39.7L151.9 47.1L144.0 53.3Z" fill="url(#chopBand)"/>
+      <path d="M134.0 50.1L136.5 47.9L142.2 54.7L139.6 56.8Z" fill="#FFF3CE"/>
+      <path d="M156.0 31.3L74.5 104.2" stroke="#FFF6DC" stroke-opacity="0.62" stroke-width="1.3" stroke-linecap="round"/>
+
+      <!-- Bóng nhẹ của chiếc trước hắt lên chiếc sau -->
+      <path d="M167.2 55.8L81.2 111.8" stroke="#5A250C" stroke-opacity="0.22" stroke-width="5.5" stroke-linecap="round"/>
+
+      <!-- Chiếc đũa trước (sơn mài kem ngà) -->
+      <path d="M79.0 109.5L165.1 51.3L170.9 60.7L81.0 112.5Z" fill="url(#chopFront)"/>
+      <path d="M159.9 54.8L165.1 51.3L170.9 60.7L165.5 63.8Z" fill="url(#chopBand)"/>
+      <path d="M145.3 64.7L153.0 59.5L158.3 67.9L150.2 72.6Z" fill="url(#chopBand)"/>
+      <path d="M141.0 67.6L143.6 65.9L148.4 73.6L145.7 75.2Z" fill="#E39E30"/>
+      <path d="M164.4 52.8L80.6 109.2" stroke="#FFFFFF" stroke-opacity="0.78" stroke-width="1.5" stroke-linecap="round"/>
+    </g>
+
+    <!-- Thân bát gốm phía trước (che nhẹ mũi đũa nằm gọn trong lòng bát) -->
+    <g filter="url(#softShadow)">
+      <!-- Đế bát -->
+      <path d="M72 149H120C118 157.5 111 162 96 162C81 162 74 157.5 72 149Z" fill="url(#bowlFoot)"/>
+      <!-- Bầu bát -->
+      <path d="M36 108C45 118.5 70 122 96 122C122 122 147 118.5 156 108C156 135.5 133 153 96 153C59 153 36 135.5 36 108Z" fill="url(#bowlBody)"/>
+      <!-- Họa tiết vòng gốm truyền thống mảnh -->
+      <path d="M44.5 123.5C58 134 78 137 96 137C114 137 134 134 147.5 123.5" stroke="#D94E28" stroke-opacity="0.32" stroke-width="3" stroke-linecap="round"/>
+      <path d="M51 131.5C64 139.5 80 142 96 142C112 142 128 139.5 141 131.5" stroke="#C98A1A" stroke-opacity="0.35" stroke-width="1.6" stroke-linecap="round"/>
+      <!-- Điểm sáng sứ góc trái -->
+      <path d="M46 117C50 128 58 137 68 142" stroke="#FFFFFF" stroke-opacity="0.72" stroke-width="3.2" stroke-linecap="round"/>
+      <!-- Viền miệng bát trước -->
+      <path d="M36 108C46 118 70 121.5 96 121.5C122 121.5 146 118 156 108" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round"/>
+    </g>
+  </g>
 </svg>

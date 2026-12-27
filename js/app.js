@@ -1772,6 +1772,7 @@ function renderGuestAuthView(root) {
   root.innerHTML = `
     <div class="auth-shell">
       <div style="text-align:center">
+        <img src="./assets/icon-192.svg" alt="Logo Ăn gì hôm nay" width="68" height="68" style="margin:0 auto 10px;border-radius:18px;box-shadow:0 8px 22px rgba(173,52,22,0.24)">
         <span class="badge badge-neutral" style="margin-bottom:6px">Bạn đang truy cập với tư cách Khách</span>
         <h1 class="section-title" style="font-size:24px">Tài khoản Ăn gì hôm nay</h1>
         <p class="section-sub">Đăng nhập hoặc tạo tài khoản miễn phí để lưu quán ruột, chống ăn lặp và đóng góp quán mới.</p>
