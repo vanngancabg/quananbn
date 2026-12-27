@@ -19,6 +19,7 @@ import {
   exportBackupJson,
   importBackupJson,
   resetDemoData,
+  wasLastSaveOk,
 } from './services/store.js';
 import {
   filterPlaces,
@@ -29,6 +30,12 @@ import {
   getReturnRate,
   isPlaceOpenNow,
 } from './modules/picker.js';
+import { MAX_PLACE_PHOTOS, compressImageFile } from './modules/image-upload.js';
+import {
+  buildMapsExploreUrl,
+  getCurrentGpsPosition,
+  parseGoogleMapsInput,
+} from './modules/location.js';
 import { LuckyWheel } from './modules/wheel.js';
 import { renderSwipeDeck } from './modules/swipe.js';
 import { renderCoupleMatch } from './modules/couple.js';
@@ -42,6 +49,12 @@ const ui = {
   wheelRerollsUsed: 0,
   wheelResult: null,
   wheelInstance: null,
+  draftSubmit: {
+    images: [], // [{ dataUrl, sizeKB, name }]
+    locationInput: '',
+    locationResult: null, // { valid, location?, error? }
+    gpsLoading: false,
+  },
   filters: {
     slot: detectCurrentMealSlot(),
     foodTypes: [],
@@ -138,6 +151,8 @@ function choosePlace(place) {
       });
     }
   });
+  const gallery = Array.isArray(place.images) && place.images.length ? place.images : [place.image];
+  const hasExactPin = Boolean(place.location?.mapsUrl || Number.isFinite(place.location?.lat));
   showToast(`Đã chốt "${place.name}"!`, 'success');
   openModal(`
     <div class="modal-head">
@@ -147,8 +162,12 @@ function choosePlace(place) {
       </div>
       <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
     </div>
+    <div class="modal-gallery ${gallery.length > 1 ? 'cols-2' : ''}">
+      ${gallery.map((src, i) => `<img src="${src}" alt="${escapeHtml(place.name)} - ảnh ${i + 1}">`).join('')}
+    </div>
     <p style="font-size:14px;color:var(--ink-secondary);margin-bottom:12px">
       ${escapeHtml(place.address)} · <strong class="tabular">${formatPriceRange(place)}</strong> · ${place.distanceKm} km
+      ${hasExactPin ? ' <span class="badge badge-fresh" style="margin-left:4px">Vị trí chính xác</span>' : ''}
     </p>
     <div class="place-reason" style="margin-bottom:14px">${escapeHtml(place.reason)}</div>
     <p style="font-size:13px;color:var(--ink-secondary);margin-bottom:14px">
@@ -156,7 +175,7 @@ function choosePlace(place) {
     </p>
     ${place.voucher ? `<div class="place-voucher" style="margin-bottom:14px">Ưu đãi VIP: ${escapeHtml(place.voucher)}</div>` : ''}
     <div style="display:flex;flex-direction:column;gap:8px">
-      <a class="btn btn-primary btn-block" href="${getMapsUrl(place)}" target="_blank" rel="noopener noreferrer">Mở Google Maps chỉ đường</a>
+      <a class="btn btn-primary btn-block" href="${getMapsUrl(place)}" target="_blank" rel="noopener noreferrer">${hasExactPin ? 'Mở Google Maps tới đúng vị trí ghim' : 'Mở Google Maps chỉ đường'}</a>
       <button class="btn btn-secondary btn-block" type="button" id="modal-open-review">Ăn xong rồi? Đánh giá 3 câu nhanh</button>
     </div>
     ${getState().currentRole === 'guest'
@@ -524,6 +543,9 @@ function renderPlaceCard(place, { hero = false } = {}) {
   const fav = s.favorites.includes(place.id);
   const vip = isVipActive();
 
+  const photoCount = Array.isArray(place.images) && place.images.length ? place.images.length : 1;
+  const hasExactPin = Boolean(place.location?.mapsUrl || Number.isFinite(place.location?.lat));
+
   return `
     <article class="place-card ${hero ? 'hero-pick' : ''}">
       <div class="place-media">
@@ -532,6 +554,11 @@ function renderPlaceCard(place, { hero = false } = {}) {
           <span class="media-pill ${open ? 'open' : 'closed'}">${open ? 'Đang mở' : `Mở ${formatHour(place.openHour)}`}</span>
           <span class="media-pill ${fresh.key === 'never' ? 'fresh' : ''}">${escapeHtml(fresh.label)}</span>
         </div>
+        ${photoCount > 1 || hasExactPin ? `
+          <div class="place-media-bottom">
+            ${hasExactPin ? '<span class="media-pill fresh">Đã ghim Maps</span>' : ''}
+            ${photoCount > 1 ? `<span class="media-pill">${photoCount} ảnh</span>` : ''}
+          </div>` : ''}
       </div>
       <div class="place-body">
         <div>
@@ -1081,6 +1108,37 @@ function renderSubmitView() {
         </div>
 
         <div class="field">
+          <div class="upload-box">
+            <div class="upload-header-row">
+              <label for="sub-photo-input" style="margin:0">Ảnh thật của quán (bắt buộc 1–2 ảnh) *</label>
+              <span class="badge ${ui.draftSubmit.images.length >= 1 ? 'badge-fresh' : 'badge-neutral'}" id="sub-photo-count">${ui.draftSubmit.images.length}/${MAX_PLACE_PHOTOS} ảnh</span>
+            </div>
+            <div id="sub-photo-previews" class="upload-preview-grid" style="${ui.draftSubmit.images.length ? '' : 'display:none'}"></div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <label class="btn btn-secondary btn-sm" id="sub-photo-btn" style="cursor:pointer">
+                Chụp hoặc chọn ảnh quán
+                <input id="sub-photo-input" type="file" accept="image/*" multiple style="display:none">
+              </label>
+              <span class="upload-hint">Tự động nén gọn để tải nhanh trên 4G.</span>
+            </div>
+            <p class="upload-hint">Bản thử nghiệm lưu tạm trên trình duyệt. Khi chạy cộng đồng thật, ảnh sẽ lưu lên <strong>Cloudflare R2 / Firebase Storage</strong> thay vì Google Drive để tải nhanh và không lỗi quyền chia sẻ.</p>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="location-box">
+            <label for="sub-maps-input" style="margin:0">Vị trí quán trên Google Maps (bắt buộc) *</label>
+            <div class="location-actions">
+              <button class="btn btn-jade btn-sm" id="sub-gps-btn" type="button">Lấy vị trí hiện tại (GPS)</button>
+              <a class="btn btn-secondary btn-sm" href="${buildMapsExploreUrl(area.ward + ', ' + area.province)}" target="_blank" rel="noopener noreferrer">Mở Google Maps lấy link</a>
+            </div>
+            <input class="input" id="sub-maps-input" placeholder="Dán link Google Maps (maps.app.goo.gl/...) hoặc tọa độ 21.2731, 106.1946" value="${escapeHtml(ui.draftSubmit.locationInput)}">
+            <div id="sub-location-status"></div>
+            <p class="upload-hint">Đứng ngay tại quán: bấm <strong>GPS</strong> là xong trong 1 chạm. Ngồi nhà: mở Google Maps → chọn quán → <strong>Chia sẻ → Sao chép liên kết</strong> rồi dán vào đây.</p>
+          </div>
+        </div>
+
+        <div class="field">
           <label for="sub-reason">1 câu lý do nên thử *</label>
           <textarea class="textarea" id="sub-reason" required placeholder="VD: Nước dùng thanh, cô chủ nhiệt tình, đi sáng cuối tuần rất thích..."></textarea>
         </div>
@@ -1093,6 +1151,125 @@ function renderSubmitView() {
   `;
 
   root.querySelector('#sub-pick-role')?.addEventListener('click', openRoleSwitcherModal);
+
+  const photoPreviewBox = root.querySelector('#sub-photo-previews');
+  const photoCountBadge = root.querySelector('#sub-photo-count');
+  const photoInput = root.querySelector('#sub-photo-input');
+  const photoBtn = root.querySelector('#sub-photo-btn');
+
+  function syncPhotoUI() {
+    const imgs = ui.draftSubmit.images;
+    photoCountBadge.textContent = `${imgs.length}/${MAX_PLACE_PHOTOS} ảnh`;
+    photoCountBadge.className = `badge ${imgs.length >= 1 ? 'badge-fresh' : 'badge-neutral'}`;
+    if (!imgs.length) {
+      photoPreviewBox.style.display = 'none';
+      photoPreviewBox.innerHTML = '';
+    } else {
+      photoPreviewBox.style.display = 'grid';
+      photoPreviewBox.innerHTML = imgs
+        .map(
+          (im, i) => `
+        <div class="upload-thumb">
+          <img src="${im.dataUrl}" alt="Ảnh xem trước ${i + 1}">
+          <span class="upload-thumb-meta tabular">Ảnh ${i + 1} · ${im.sizeKB} KB</span>
+          <button type="button" class="upload-remove-btn" data-remove-img="${i}" aria-label="Xóa ảnh ${i + 1}">✕</button>
+        </div>`
+        )
+        .join('');
+      photoPreviewBox.querySelectorAll('[data-remove-img]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          ui.draftSubmit.images.splice(Number(btn.dataset.removeImg), 1);
+          syncPhotoUI();
+        });
+      });
+    }
+    const full = imgs.length >= MAX_PLACE_PHOTOS;
+    photoInput.disabled = full;
+    photoBtn.style.opacity = full ? '0.55' : '1';
+    photoBtn.style.pointerEvents = full ? 'none' : 'auto';
+  }
+
+  photoInput?.addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    const slotsLeft = MAX_PLACE_PHOTOS - ui.draftSubmit.images.length;
+    if (slotsLeft <= 0) {
+      showToast(`Tối đa ${MAX_PLACE_PHOTOS} ảnh cho mỗi quán!`, 'warn');
+      return;
+    }
+    if (files.length > slotsLeft) {
+      showToast(`Chỉ nhận tối đa ${MAX_PLACE_PHOTOS} ảnh — đã lấy ${slotsLeft} ảnh đầu tiên.`, 'warn');
+    }
+    for (const file of files.slice(0, slotsLeft)) {
+      try {
+        const compressed = await compressImageFile(file, { maxWidth: 800, quality: 0.72 });
+        ui.draftSubmit.images.push(compressed);
+      } catch (err) {
+        showToast(err.message || 'Không xử lý được ảnh này.', 'warn');
+      }
+    }
+    syncPhotoUI();
+  });
+  syncPhotoUI();
+
+  const mapsInput = root.querySelector('#sub-maps-input');
+  const locStatusBox = root.querySelector('#sub-location-status');
+  const gpsBtn = root.querySelector('#sub-gps-btn');
+
+  function syncLocationUI(showEmptyError = false) {
+    const raw = ui.draftSubmit.locationInput;
+    if (!raw.trim()) {
+      ui.draftSubmit.locationResult = null;
+      locStatusBox.innerHTML = showEmptyError
+        ? '<div class="location-status err">Bạn cần gắn link Google Maps hoặc bấm Lấy vị trí hiện tại (GPS).</div>'
+        : '';
+      return;
+    }
+    const parsed = parseGoogleMapsInput(raw);
+    ui.draftSubmit.locationResult = parsed;
+    if (parsed.valid) {
+      const coordText =
+        Number.isFinite(parsed.location.lat) && Number.isFinite(parsed.location.lng)
+          ? ` (${parsed.location.lat}, ${parsed.location.lng})`
+          : '';
+      locStatusBox.innerHTML = `
+        <div class="location-status ok">
+          <span>Đã gắn vị trí hợp lệ${coordText}</span>
+          <a href="${escapeHtml(parsed.location.mapsUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--jade);text-decoration:underline;font-weight:700">Xem trước Maps</a>
+        </div>`;
+    } else {
+      locStatusBox.innerHTML = `<div class="location-status err">${escapeHtml(parsed.error)}</div>`;
+    }
+  }
+
+  mapsInput?.addEventListener('input', (e) => {
+    ui.draftSubmit.locationInput = e.target.value;
+    syncLocationUI(false);
+  });
+
+  gpsBtn?.addEventListener('click', async () => {
+    if (ui.draftSubmit.gpsLoading) return;
+    ui.draftSubmit.gpsLoading = true;
+    const origText = gpsBtn.textContent;
+    gpsBtn.disabled = true;
+    gpsBtn.textContent = 'Đang lấy GPS...';
+    try {
+      const loc = await getCurrentGpsPosition();
+      ui.draftSubmit.locationInput = `${loc.lat}, ${loc.lng}`;
+      mapsInput.value = ui.draftSubmit.locationInput;
+      ui.draftSubmit.locationResult = { valid: true, location: loc };
+      syncLocationUI(false);
+      showToast('Đã lấy tọa độ GPS chính xác!', 'success');
+    } catch (err) {
+      showToast(err.message || 'Không lấy được vị trí GPS.', 'warn');
+    } finally {
+      ui.draftSubmit.gpsLoading = false;
+      gpsBtn.disabled = false;
+      gpsBtn.textContent = origText;
+    }
+  });
+  syncLocationUI(false);
 
   root.querySelectorAll('[data-sub-foodtype]').forEach((b) => {
     b.addEventListener('click', () => b.classList.toggle('active'));
@@ -1116,6 +1293,19 @@ function renderSubmitView() {
       showToast('Hãy chọn ít nhất 1 khung giờ phục vụ!', 'warn');
       return;
     }
+    if (ui.draftSubmit.images.length < 1 || ui.draftSubmit.images.length > MAX_PLACE_PHOTOS) {
+      showToast(`Bắt buộc tải lên ít nhất 1 ảnh quán (tối đa ${MAX_PLACE_PHOTOS} ảnh)!`, 'warn');
+      photoBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    ui.draftSubmit.locationInput = mapsInput.value;
+    syncLocationUI(true);
+    if (!ui.draftSubmit.locationResult?.valid) {
+      showToast(ui.draftSubmit.locationResult?.error || 'Bắt buộc gắn vị trí quán trên Google Maps!', 'warn');
+      mapsInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
     const name = root.querySelector('#sub-name').value.trim();
     const cuisine = root.querySelector('#sub-cuisine').value.trim();
     const street = root.querySelector('#sub-street').value;
@@ -1126,11 +1316,8 @@ function renderSubmitView() {
     const tags = Array.from(root.querySelectorAll('[data-sub-tag].active')).map((b) => b.dataset.subTag);
     const avg = (priceMin + priceMax) / 2;
     const priceTier = avg <= 45000 ? 'low' : avg <= 95000 ? 'mid' : 'high';
-    const image = selectedSlots.includes('an-vat')
-      ? './assets/an-vat.jpg'
-      : selectedSlots.includes('trua')
-        ? './assets/com-trua.jpg'
-        : './assets/pho-sang.jpg';
+    const uploadedImages = ui.draftSubmit.images.map((im) => im.dataUrl);
+    const location = ui.draftSubmit.locationResult.location;
 
     const status = canPublishDirectly() ? 'approved' : 'pending';
     updateState((st) => {
@@ -1150,7 +1337,9 @@ function renderSubmitView() {
         openHour: selectedSlots.includes('sang') ? 6 : selectedSlots.includes('trua') ? 10 : 16,
         closeHour: selectedSlots.includes('toi') ? 22.5 : selectedSlots.includes('sang') ? 10.5 : 21,
         tags,
-        image,
+        image: uploadedImages[0],
+        images: uploadedImages,
+        location,
         reason,
         parking,
         verified: status === 'approved',
@@ -1162,17 +1351,24 @@ function renderSubmitView() {
       });
       addAudit(
         status === 'approved'
-          ? `Đăng thẳng quán "${name}"`
-          : `Gửi quán chờ duyệt "${name}"`
+          ? `Đăng thẳng quán "${name}" (${uploadedImages.length} ảnh, đã ghim Maps)`
+          : `Gửi quán chờ duyệt "${name}" (${uploadedImages.length} ảnh, đã ghim Maps)`
       );
     });
 
-    showToast(
-      status === 'approved'
-        ? `Đã đăng thẳng "${name}" lên bản đồ!`
-        : `Đã gửi "${name}" vào hàng chờ duyệt của Admin / Thổ địa.`,
-      'success'
-    );
+    if (!wasLastSaveOk()) {
+      showToast('Lưu ý: bộ nhớ trình duyệt gần đầy — ảnh vẫn hiển thị phiên này nhưng hãy xuất sao lưu JSON hoặc kết nối lưu trữ đám mây ở Giai đoạn 2.', 'warn');
+    } else {
+      showToast(
+        status === 'approved'
+          ? `Đã đăng thẳng "${name}" lên bản đồ!`
+          : `Đã gửi "${name}" vào hàng chờ duyệt của Admin / Thổ địa.`,
+        'success'
+      );
+    }
+
+    // Xóa nháp sau khi gửi thành công
+    ui.draftSubmit = { images: [], locationInput: '', locationResult: null, gpsLoading: false };
     refreshChrome();
     switchView(status === 'approved' ? 'explore' : 'account');
   });
@@ -1451,20 +1647,27 @@ function renderAccountView() {
     if (ui.adminTab === 'pending') {
       const pendingHtml = pendingPlaces.length
         ? `<div class="stack-list">${pendingPlaces
-            .map(
-              (p) => `
-            <div class="row-item">
+            .map((p) => {
+              const thumbs = Array.isArray(p.images) && p.images.length ? p.images : [p.image];
+              return `
+            <div class="row-item" style="align-items:flex-start">
               <div class="row-main">
                 <div class="row-title">${escapeHtml(p.name)}</div>
                 <div class="row-sub">${escapeHtml((p.foodTypes || []).map(getFoodTypeLabel).join(', ') || 'Chưa phân loại')} · ${escapeHtml(p.street)} · ${formatPriceRange(p)} · Gửi bởi ${escapeHtml(p.submittedBy)}</div>
                 <div class="row-sub" style="color:var(--ink-primary)">${escapeHtml(p.reason)}</div>
+                <div class="admin-thumb-strip">
+                  ${thumbs.map((src, i) => `<img src="${src}" alt="Ảnh ${i + 1} của ${escapeHtml(p.name)}">`).join('')}
+                </div>
+                <div style="margin-top:8px">
+                  <a href="${getMapsUrl(p)}" target="_blank" rel="noopener noreferrer" style="font-size:12.5px;font-weight:700;color:var(--jade);text-decoration:underline">${p.location?.mapsUrl ? 'Xem đúng vị trí ghim trên Google Maps' : 'Tìm vị trí trên Google Maps'}</a>
+                </div>
               </div>
               <div style="display:flex;gap:6px">
                 <button class="btn btn-jade btn-sm adm-approve" data-id="${p.id}" type="button">Duyệt đăng</button>
                 <button class="btn btn-danger-soft btn-sm adm-reject" data-id="${p.id}" type="button">Từ chối</button>
               </div>
-            </div>`
-            )
+            </div>`;
+            })
             .join('')}</div>`
         : `<div class="empty-state"><h3>Không còn bài chờ duyệt</h3><p>Tất cả đóng góp từ cộng đồng đã được xử lý gọn gàng.</p></div>`;
 

@@ -113,13 +113,21 @@ function loadState() {
   }
 }
 
+let lastPersistOk = true;
+
 function persist() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    lastPersistOk = true;
   } catch {
-    // Bỏ qua nếu trình duyệt chặn localStorage
+    lastPersistOk = false;
   }
   listeners.forEach((fn) => fn(state));
+  return lastPersistOk;
+}
+
+export function wasLastSaveOk() {
+  return lastPersistOk;
 }
 
 export function getState() {

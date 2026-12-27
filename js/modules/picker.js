@@ -29,6 +29,12 @@ export function getReturnRate(place) {
 }
 
 export function getMapsUrl(place) {
+  if (place.location?.mapsUrl) {
+    return place.location.mapsUrl;
+  }
+  if (Number.isFinite(place.location?.lat) && Number.isFinite(place.location?.lng)) {
+    return `https://www.google.com/maps/search/?api=1&query=${place.location.lat},${place.location.lng}`;
+  }
   const q = encodeURIComponent(`${place.name}, ${place.address}, Bắc Ninh`);
   return `https://www.google.com/maps/search/?api=1&query=${q}`;
 }
