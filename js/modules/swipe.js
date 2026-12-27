@@ -1,4 +1,4 @@
-import { formatOpenHours, getReturnRate, isPlaceOpenNow } from './picker.js';
+import { formatOpenHours, isPlaceOpenNow } from './picker.js';
 
 export function renderSwipeDeck(container, places, handlers) {
   if (!places.length) {
@@ -36,7 +36,7 @@ export function renderSwipeDeck(container, places, handlers) {
     const current = places[index];
     const next = places[index + 1];
     const open = isPlaceOpenNow(current);
-    const rr = getReturnRate(current);
+    const addressText = (current.address || current.street || '').trim() || 'Đang cập nhật';
 
     container.innerHTML = `
       <div class="swipe-wrap">
@@ -68,8 +68,8 @@ export function renderSwipeDeck(container, places, handlers) {
                   <span class="place-basic-value">${current.cuisine || 'Đang cập nhật'}</span>
                 </div>
                 <div class="place-basic-item">
-                  <span class="place-basic-label">Quay lại</span>
-                  <span class="place-basic-value tabular ${rr && rr.pct >= 80 ? 'is-good' : ''}">${rr ? `${rr.pct}% muốn quay lại` : 'Chưa có đánh giá'}</span>
+                  <span class="place-basic-label">Địa chỉ</span>
+                  <span class="place-basic-value">${addressText}</span>
                 </div>
               </div>
               <div class="place-card-foot">

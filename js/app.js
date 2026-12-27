@@ -695,11 +695,10 @@ function renderPlaceCard(place, { hero = false } = {}) {
   const days = getAntiRepeatDays(ui.filters.customDays);
   const open = isPlaceOpenNow(place);
   const fresh = getPlaceFreshStatus(place.id, days);
-  const rr = getFirebaseReturnStats(place);
   const revSum = getPlaceReviewSummary(getMergedReviews(), place.id);
   const mainDish = getMainDishText(place, s.customFoodTypes);
   const hoursText = formatOpenHours(place);
-  const returnText = rr ? `${rr.pct}% muốn quay lại` : 'Chưa có lượt đánh giá';
+  const addressText = (place.address || place.street || '').trim() || 'Đang cập nhật';
 
   return `
     <article class="place-card is-clickable ${hero ? 'hero-pick' : ''}" data-open-detail="${place.id}" role="button" tabindex="0" aria-label="Xem chi tiết ${escapeHtml(place.name)}">
@@ -725,8 +724,8 @@ function renderPlaceCard(place, { hero = false } = {}) {
             <span class="place-basic-value">${escapeHtml(mainDish)}</span>
           </div>
           <div class="place-basic-item">
-            <span class="place-basic-label">Quay lại</span>
-            <span class="place-basic-value tabular ${rr && rr.pct >= 80 ? 'is-good' : ''}">${escapeHtml(returnText)}${rr ? ` <small>(${rr.total})</small>` : ''}</span>
+            <span class="place-basic-label">Địa chỉ</span>
+            <span class="place-basic-value">${escapeHtml(addressText)}</span>
           </div>
         </div>
         <div class="place-card-foot">

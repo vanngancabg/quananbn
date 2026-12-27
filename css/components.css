@@ -1609,6 +1609,8 @@
   color: var(--ink-primary);
   font-weight: 700;
   text-align: right;
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .place-basic-value.is-good {
