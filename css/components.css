@@ -206,6 +206,118 @@
   border: 1px solid var(--brand-border);
 }
 
+.badge-drink {
+  background: var(--blue-soft);
+  color: var(--blue-info);
+  border: 1px solid #BFD7F0;
+}
+
+/* Segmented Venue Type Switch (Quán ăn / Quán nước) */
+.venue-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.venue-btn {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
+  text-align: left;
+  transition: all var(--transition);
+}
+
+.venue-btn:hover {
+  border-color: var(--brand);
+}
+
+.venue-btn.active {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  box-shadow: 0 3px 10px rgba(217, 78, 40, 0.14);
+}
+
+.venue-btn.drink.active {
+  background: var(--blue-soft);
+  border-color: var(--blue-info);
+  box-shadow: 0 3px 10px rgba(38, 94, 155, 0.14);
+}
+
+.venue-btn-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--ink-primary);
+}
+
+.venue-btn.active .venue-btn-title {
+  color: var(--brand);
+}
+
+.venue-btn.drink.active .venue-btn-title {
+  color: var(--blue-info);
+}
+
+.venue-btn-desc {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  margin-top: 2px;
+}
+
+/* Checklist selector for Food / Drink types + inline custom add */
+.foodtype-checklist-box {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.foodtype-checklist {
+  max-height: 230px;
+  overflow-y: auto;
+}
+
+.foodtype-check-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 13px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  transition: background var(--transition);
+}
+
+.foodtype-check-item:last-child {
+  border-bottom: none;
+}
+
+.foodtype-check-item:hover {
+  background: var(--bg-surface-warm);
+}
+
+.foodtype-check-item input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--brand);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.foodtype-custom-row {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--bg-surface-warm);
+  border-top: 1px solid var(--border);
+}
+
+.foodtype-custom-row .input {
+  padding: 8px 10px;
+  font-size: 13.5px;
+}
+
 /* Media bottom pill (photo count / map pin) */
 .place-media-bottom {
   position: absolute;

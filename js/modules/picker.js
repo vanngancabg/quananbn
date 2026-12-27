@@ -53,10 +53,14 @@ export function getPlaceFreshStatus(placeId, antiRepeatDays) {
   return { key: 'stale', label: `${daysAgo} ngày chưa ghé`, daysAgo };
 }
 
-export function filterPlaces(places, filters, antiRepeatDays) {
+export function filterPlaces(places, filters, antiRepeatDays, customFoodTypes = []) {
   return places
     .filter((p) => p.status === 'approved')
     .filter((p) => !filters.areaId || p.areaId === filters.areaId)
+    .filter((p) => {
+      if (!filters.venueType || filters.venueType === 'all') return true;
+      return (p.venueType || 'food') === filters.venueType;
+    })
     .filter((p) => !filters.slot || filters.slot === 'all' || p.slots.includes(filters.slot))
     .filter((p) => {
       if (!filters.foodTypes || !filters.foodTypes.length) return true;
@@ -80,9 +84,10 @@ export function filterPlaces(places, filters, antiRepeatDays) {
     .filter((p) => {
       if (!filters.search) return true;
       const q = filters.search.trim().toLowerCase();
-      const typeLabels = (p.foodTypes || []).map((ft) => getFoodTypeLabel(ft).toLowerCase()).join(' ');
+      const typeLabels = (p.foodTypes || []).map((ft) => getFoodTypeLabel(ft, customFoodTypes).toLowerCase()).join(' ');
       return (
         p.name.toLowerCase().includes(q) ||
+        (p.address || '').toLowerCase().includes(q) ||
         p.street.toLowerCase().includes(q) ||
         p.cuisine.toLowerCase().includes(q) ||
         typeLabels.includes(q) ||

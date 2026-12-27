@@ -110,35 +110,59 @@ export const AREAS = [
   },
 ];
 
+export const VENUE_TYPES = [
+  { id: 'food', label: 'Quán ăn', desc: 'Cơm, bún, phở, lẩu, nướng, ăn vặt...' },
+  { id: 'drink', label: 'Quán nước', desc: 'Cà phê, trà sữa, nước ép, sinh tố, trà chanh...' },
+];
+
 export const MEAL_SLOTS = [
   { id: 'sang', label: 'Sáng', hours: [5, 10], desc: 'Khởi đầu ngày mới nhanh gọn hoặc thong thả' },
-  { id: 'trua', label: 'Trưa', hours: [10, 14], desc: 'Cơm văn phòng, bún chả, món no chắc bụng' },
-  { id: 'an-vat', label: 'Ăn vặt', hours: [14, 17], desc: 'Xế chiều vui miệng, dễ ghé cùng bạn bè' },
-  { id: 'toi', label: 'Tối', hours: [17, 23], desc: 'Ấm cúng cùng vợ/chồng, gia đình hay nhóm bạn' },
-  { id: 'quan-nuoc', label: 'Quán nước', hours: [0, 24], desc: 'Cà phê, trà sữa, nước mát chill nhẹ' },
+  { id: 'trua', label: 'Trưa', hours: [10, 14], desc: 'Bữa trưa chắc bụng hoặc giải khát mát mẻ' },
+  { id: 'toi', label: 'Tối', hours: [17, 23], desc: 'Ấm cúng buổi tối cùng vợ/chồng, gia đình hay bạn bè' },
+];
+
+export const PARKING_OPTIONS = [
+  { id: 'xe-may-truoc-quan', label: 'Xe máy để trước quán', hasCar: false },
+  { id: 'xe-may-rong-trong', label: 'Xe máy rộng, có người trông', hasCar: false },
+  { id: 'o-to-ven-duong', label: 'Đỗ ô tô ven đường gần quán', hasCar: true },
+  { id: 'bai-o-to-rieng', label: 'Có bãi đỗ ô tô riêng / rộng', hasCar: true },
+  { id: 'hoi-chat', label: 'Chỗ để hơi chật (nên đi xe máy)', hasCar: false },
 ];
 
 export const FOOD_TYPES = [
-  { id: 'bo', label: 'Thịt bò', slots: ['sang', 'trua', 'toi'] },
-  { id: 'ga', label: 'Thịt gà', slots: ['sang', 'trua', 'toi'] },
-  { id: 'vit', label: 'Thịt vịt / Ngan', slots: ['sang', 'trua', 'toi'] },
-  { id: 'lon', label: 'Thịt lợn', slots: ['sang', 'trua', 'toi', 'an-vat'] },
-  { id: 'ca-hai-san', label: 'Cá / Hải sản', slots: ['sang', 'trua', 'toi'] },
-  { id: 'banh-xoi', label: 'Bánh / Xôi', slots: ['sang', 'an-vat'] },
-  { id: 'chay', label: 'Đồ chay / Nhẹ bụng', slots: ['sang', 'trua', 'toi'] },
-  { id: 'che-ngot', label: 'Chè / Đồ ngọt', slots: ['an-vat', 'quan-nuoc'] },
-  { id: 'ca-phe', label: 'Cà phê', slots: ['quan-nuoc', 'sang'] },
-  { id: 'tra-nuoc', label: 'Trà / Nước ép', slots: ['quan-nuoc', 'an-vat'] },
+  // Loại món cho Quán ăn
+  { id: 'bo', label: 'Thịt bò', venueType: 'food' },
+  { id: 'ga', label: 'Thịt gà', venueType: 'food' },
+  { id: 'vit', label: 'Thịt vịt / Ngan', venueType: 'food' },
+  { id: 'lon', label: 'Thịt lợn', venueType: 'food' },
+  { id: 'ca-hai-san', label: 'Cá / Hải sản', venueType: 'food' },
+  { id: 'banh-xoi', label: 'Bánh / Xôi', venueType: 'food' },
+  { id: 'an-vat-mon', label: 'Ăn vặt / Đồ chiên', venueType: 'food' },
+  { id: 'chay', label: 'Đồ chay / Nhẹ bụng', venueType: 'food' },
+  // Loại đồ uống cho Quán nước
+  { id: 'ca-phe', label: 'Cà phê', venueType: 'drink' },
+  { id: 'tra-sua', label: 'Trà / Trà sữa', venueType: 'drink' },
+  { id: 'nuoc-ep', label: 'Nước ép / Sinh tố', venueType: 'drink' },
+  { id: 'tra-chanh', label: 'Trà chanh / Vỉa hè', venueType: 'drink' },
+  { id: 'che-ngot', label: 'Chè / Tào phớ / Sữa chua', venueType: 'drink' },
 ];
 
-export function getFoodTypeLabel(id) {
-  return FOOD_TYPES.find((f) => f.id === id)?.label || id;
+export function getFoodTypeLabel(id, customFoodTypes = []) {
+  return (
+    FOOD_TYPES.find((f) => f.id === id)?.label ||
+    customFoodTypes.find((f) => f.id === id)?.label ||
+    id
+  );
+}
+
+export function getVenueTypeLabel(id) {
+  return VENUE_TYPES.find((v) => v.id === id)?.label || 'Quán ăn';
 }
 
 export const QUICK_TAGS = [
-  { id: 'do-nuoc', label: 'Đồ nước nóng', slots: ['sang', 'trua', 'toi'] },
-  { id: 'do-kho', label: 'Đồ khô / Cơm', slots: ['sang', 'trua', 'toi'] },
-  { id: 'an-nhanh', label: 'Phục vụ nhanh', slots: ['sang', 'trua', 'an-vat'] },
+  { id: 'do-nuoc', label: 'Đồ nước nóng', venueType: 'food' },
+  { id: 'do-kho', label: 'Đồ khô / Cơm', venueType: 'food' },
+  { id: 'an-nhanh', label: 'Phục vụ nhanh' },
   { id: 'do-o-to', label: 'Đỗ ô tô được', vip: false },
   { id: 'dieu-hoa', label: 'Có điều hòa', vip: true },
   { id: 'yen-tinh', label: 'Không gian yên tĩnh', vip: true },
@@ -196,10 +220,8 @@ export const ROLE_DEFS = {
 export function detectCurrentMealSlot(date = new Date()) {
   const h = date.getHours();
   if (h >= 5 && h < 10) return 'sang';
-  if (h >= 10 && h < 14) return 'trua';
-  if (h >= 14 && h < 17) return 'an-vat';
-  if (h >= 17 && h < 23) return 'toi';
-  return 'quan-nuoc';
+  if (h >= 10 && h < 16) return 'trua';
+  return 'toi';
 }
 
 export function formatVND(amount) {
