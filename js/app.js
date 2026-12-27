@@ -20,24 +20,13 @@ import {
   canPublishDirectly,
   getAntiRepeatDays,
   exportBackupJson,
-  importBackupJson,
-  resetDemoData,
-  wasLastSaveOk,
   getAllFoodTypes,
   addCustomFoodType,
   getCurrentAccount,
   saveActiveUserPersonalData,
   loadUserPersonalData,
 } from './services/store.js';
-import {
-  registerAccount,
-  loginAccount,
-  loginAsDemoAccount,
-  logoutAccount,
-  updateAccountProfile,
-  changeAccountPassword,
-  resetDemoPassword,
-} from './modules/auth.js';
+import { clearLocalSession } from './modules/auth.js';
 import {
   filterPlaces,
   formatHour,
@@ -69,10 +58,28 @@ import {
   signOutFirebase,
   watchFirebaseAuth,
   syncFirebaseUserProfile,
+  updateCloudMyProfile,
+  setCloudOwnerUpgraded,
+  subscribeAllUsersForAdmin,
+  updateCloudUserRole,
+  subscribeApprovedPlaces,
+  subscribeAllPlacesForAdmin,
+  subscribeMySubmittedPlaces,
+  createCloudPlace,
+  updateCloudPlace,
+  approveCloudPlace,
+  deleteCloudPlace,
   subscribeAllReviews,
   createCloudReview,
   updateCloudReview,
   deleteCloudReview,
+  createCloudReport,
+  subscribeReportsForAdmin,
+  resolveCloudReport,
+  createCloudAreaRequest,
+  subscribeAreaRequestsForAdmin,
+  subscribeAppConfig,
+  saveCloudAppConfig,
 } from './services/firebase.js';
 
 const GOOGLE_ICON_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.6 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.2.8 3.9 1.5l2.6-2.5C16.8 3.4 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.8 9.1-9.2 0-.6-.1-1.1-.2-1.6H12z"/><path fill="#4285F4" d="M21.1 12.3c0-.6-.1-1.1-.2-1.6H12v3.9h5.5c-.2 1-1 2.4-2.4 3.2l3.1 2.4c1.8-1.7 2.9-4.2 2.9-7.9z"/><path fill="#FBBC05" d="M6 12c0-.7.1-1.4.4-2.1L3.3 7.5C2.8 8.8 2.5 10.4 2.5 12s.3 3.2.8 4.5l3.1-2.4c-.3-.7-.4-1.4-.4-2.1z"/><path fill="#34A853" d="M12 21.5c2.6 0 4.8-.9 6.4-2.4l-3.1-2.4c-.9.6-2 1-3.3 1-2.5 0-4.7-1.7-5.5-4L3.3 16c1.6 3.2 4.9 5.5 8.7 5.5z"/></svg>`;
@@ -81,10 +88,13 @@ const ui = {
   view: 'pick',
   pickMode: 'list', // list | wheel | swipe | couple
   accountTab: 'history', // history | favorites | profile | owner | admin
-  authTab: 'login', // login | register | forgot
   authError: '',
   authExternalUrl: '',
   cloudReviews: [],
+  cloudUsers: [],
+  cloudReports: [],
+  cloudAreaRequests: [],
+  cloudPlacesLoaded: false,
   cloudStatus: 'connecting', // connecting | live | offline
   openDetailPlaceId: null,
   adminTab: 'pending', // pending | users | config | logs
@@ -283,10 +293,9 @@ function choosePlace(place) {
   refreshChrome();
 }
 
-function requireLogin(message, preferredTab = 'login') {
-  if (getState().currentRole !== 'guest') return true;
-  showToast(message || 'Vui lòng đăng nhập hoặc đăng ký tài khoản miễn phí!', 'warn');
-  ui.authTab = preferredTab;
+function requireLogin(message) {
+  if (isFirebaseSignedIn()) return true;
+  showToast(message || 'Vui lòng đăng nhập bằng Google để sử dụng tính năng này!', 'warn');
   ui.authError = '';
   switchView('account');
   return false;
@@ -449,6 +458,7 @@ function openReviewModal(place, { returnToDetail = false } = {}) {
 }
 
 function openReportModal(place) {
+  if (!requireLogin('Đăng nhập Google để báo sai thông tin quán!')) return;
   openModal(`
     <div class="modal-head">
       <div>
@@ -469,29 +479,26 @@ function openReportModal(place) {
       </div>
       <div class="field">
         <label for="rep-note">Chi tiết thêm</label>
-        <textarea class="textarea" id="rep-note" placeholder="VD: Quán chỉ bán đến 9h sáng..."></textarea>
+        <textarea class="textarea" id="rep-note" maxlength="500" placeholder="VD: Quán chỉ bán đến 9h sáng..."></textarea>
       </div>
       <button class="btn btn-primary btn-block" type="button" id="rep-send">Gửi cho Admin / Thổ địa</button>
     </div>
   `);
-  document.getElementById('rep-send').addEventListener('click', () => {
+  document.getElementById('rep-send').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
     const type = document.getElementById('rep-type').value;
     const note = document.getElementById('rep-note').value.trim();
-    updateState((s) => {
-      s.reports.unshift({
-        id: 'rep-' + Date.now(),
-        placeId: place.id,
-        placeName: place.name,
-        type,
-        note,
-        by: s.currentUserName,
-        status: 'open',
-      });
-      addAudit(`Báo cập nhật "${place.name}": ${type}`);
-    });
-    closeModal();
-    showToast('Đã gửi báo cáo — cảm ơn bạn giữ dữ liệu luôn mới!', 'success');
-    refreshChrome();
+    btn.disabled = true;
+    btn.textContent = 'Đang gửi...';
+    try {
+      await createCloudReport({ placeId: place.id, placeName: place.name, type, note });
+      closeModal();
+      showToast('Đã gửi báo cáo — cảm ơn bạn giữ dữ liệu luôn chính xác!', 'success');
+    } catch {
+      btn.disabled = false;
+      btn.textContent = 'Gửi cho Admin / Thổ địa';
+      showToast('Không thể gửi báo cáo lúc này — vui lòng thử lại.', 'warn');
+    }
   });
 }
 
@@ -521,7 +528,7 @@ function openAreaModal() {
     <div class="field">
       <label for="new-area-input">Khu vực của bạn chưa có tên?</label>
       <div style="display:flex;gap:8px">
-        <input class="input" id="new-area-input" placeholder="VD: Phường Tân Tiến, TP Bắc Ninh...">
+        <input class="input" id="new-area-input" maxlength="160" placeholder="VD: Phường Tân Tiến, TP Bắc Ninh...">
         <button class="btn btn-primary btn-sm" id="btn-submit-area" type="button">Gửi</button>
       </div>
     </div>
@@ -537,133 +544,41 @@ function openAreaModal() {
   });
 
   document.querySelectorAll('.area-vote-btn').forEach((b) => {
-    b.addEventListener('click', () => {
-      updateState((st) => {
-        st.areaRequests.unshift({ area: b.dataset.ward, by: st.currentUserName, at: Date.now() });
-      });
-      showToast(`Đã ghi nhận đề xuất mở ${b.dataset.ward}!`, 'success');
+    b.addEventListener('click', async () => {
+      if (!requireLogin('Đăng nhập Google để gửi đề xuất khu vực!')) return;
+      try {
+        await createCloudAreaRequest(b.dataset.ward);
+        showToast(`Đã ghi nhận đề xuất mở ${b.dataset.ward}!`, 'success');
+      } catch {
+        showToast('Không thể gửi đề xuất lúc này.', 'warn');
+      }
     });
   });
 
-  document.getElementById('btn-submit-area')?.addEventListener('click', () => {
+  document.getElementById('btn-submit-area')?.addEventListener('click', async () => {
     const val = document.getElementById('new-area-input').value.trim();
     if (!val) return;
-    updateState((st) => {
-      st.areaRequests.unshift({ area: val, by: st.currentUserName, at: Date.now() });
-    });
-    closeModal();
-    showToast(`Cảm ơn! Đã lưu đề xuất khu vực "${val}".`, 'success');
-  });
-}
-
-function openRoleSwitcherModal() {
-  const s = getState();
-  openModal(`
-    <div class="modal-head">
-      <div>
-        <h3 class="modal-title">Chuyển vai trò trải nghiệm</h3>
-        <p style="font-size:13px;color:var(--ink-secondary)">Xem thử toàn bộ luồng Thường, Thổ địa, VIP, Chủ quán và Admin</p>
-      </div>
-      <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
-    </div>
-    <div class="role-grid">
-      ${Object.values(ROLE_DEFS)
-        .map(
-          (r) => `
-        <button type="button" class="role-opt ${s.currentRole === r.id ? 'active' : ''}" data-role="${r.id}">
-          <div class="role-opt-name">${r.label}</div>
-          <div class="role-opt-desc">${r.desc}</div>
-        </button>`
-        )
-        .join('')}
-    </div>
-    <p style="font-size:12px;color:var(--ink-muted);margin-top:12px">
-      Bản xem trước lưu cục bộ trên trình duyệt — khi kết nối hệ thống đăng nhập thật, phân quyền sẽ được kiểm soát an toàn ở máy chủ.
-    </p>
-  `);
-  document.querySelectorAll('.role-opt').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const role = btn.dataset.role;
-      updateState((st) => {
-        st.currentRole = role;
-        const nameMap = {
-          guest: 'Khách vãng lai',
-          member: 'Bạn (Thành viên)',
-          trusted: 'Bạn (Thổ địa)',
-          vip: 'Bạn (Hội viên VIP)',
-          owner: 'Bạn (Chủ quán)',
-          admin: 'Bạn (Admin)',
-        };
-        st.currentUserName = nameMap[role] || 'Bạn';
-      });
-      if (role === 'owner') ui.accountTab = 'owner';
-      if (role === 'admin') ui.accountTab = 'admin';
+    if (!requireLogin('Đăng nhập Google để gửi đề xuất khu vực!')) return;
+    try {
+      await createCloudAreaRequest(val);
       closeModal();
-      showToast(`Đã chuyển sang vai trò ${ROLE_DEFS[role].label}`);
-      refreshChrome();
-      renderActiveView();
-    });
+      showToast(`Cảm ơn! Đã gửi đề xuất khu vực "${val}".`, 'success');
+    } catch {
+      showToast('Không thể gửi đề xuất lúc này.', 'warn');
+    }
   });
 }
 
 function openVipCheckoutModal(plan, kind = 'vip') {
-  if (!requireLogin('Vui lòng đăng nhập hoặc đăng ký trước khi nâng cấp gói!', 'register')) return;
-  const s = getState();
+  if (!requireLogin('Vui lòng đăng nhập Google trước khi kích hoạt quyền lợi!')) return;
   const freeMode = isFreeLaunchMode();
-  const code = `AGHN-${kind.toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-  const applyUpgrade = () => {
-    updateState((st) => {
-      const acc = st.accounts.find((a) => a.id === st.currentUserId);
-      const uRow = st.users.find((u) => u.id === st.currentUserId);
-      if (kind === 'owner') {
-        st.ownerUpgraded = true;
-        if (st.currentRole !== 'admin') st.currentRole = 'owner';
-        if (acc) {
-          acc.ownerUpgraded = true;
-          if (acc.role !== 'admin') acc.role = 'owner';
-        }
-        if (uRow && uRow.role !== 'admin') uRow.role = 'owner';
-        addAudit(
-          freeMode
-            ? `Nâng cấp Chủ quán miễn phí (giai đoạn đầu)`
-            : `Kích hoạt gói nâng cấp Chủ quán (${plan.label}) — mã ${code}`
-        );
-      } else {
-        const days = freeMode ? 365 : plan.days;
-        const exp = Date.now() + days * 24 * 60 * 60 * 1000;
-        st.vipExpiresAt = exp;
-        if (st.currentRole === 'member' || st.currentRole === 'trusted') st.currentRole = 'vip';
-        if (acc) {
-          acc.vipExpiresAt = exp;
-          if (acc.role === 'member' || acc.role === 'trusted') acc.role = 'vip';
-        }
-        if (uRow && (uRow.role === 'member' || uRow.role === 'trusted')) uRow.role = 'vip';
-        addAudit(
-          freeMode
-            ? `Kích hoạt tài khoản VIP miễn phí (VIP đang phát triển - Free)`
-            : `Thanh toán tự động gói VIP ${plan.label} (${formatVND(plan.price)}) — mã ${code}`
-        );
-      }
-    });
-    if (kind === 'owner') ui.accountTab = 'owner';
-    closeModal();
-    showToast(
-      freeMode
-        ? (kind === 'owner' ? 'Đã nâng cấp tài khoản Chủ quán miễn phí!' : 'Đã kích hoạt tài khoản VIP miễn phí!')
-        : (kind === 'owner' ? 'Đã mở khóa gói nâng cấp Chủ quán!' : 'Chúc mừng! Tài khoản đã tự động lên VIP!'),
-      'success'
-    );
-    refreshChrome();
-    renderActiveView();
-  };
 
   if (freeMode) {
     openModal(`
       <div class="modal-head">
         <div>
           <span class="badge badge-fresh" style="margin-bottom:6px">${kind === 'owner' ? 'Đang mở · Free' : 'VIP đang phát triển · Free'}</span>
-          <h3 class="modal-title">${kind === 'owner' ? 'Nâng cấp Chủ quán miễn phí' : 'Kích hoạt tài khoản VIP miễn phí'}</h3>
+          <h3 class="modal-title">${kind === 'owner' ? 'Bật Cổng Chủ quán miễn phí' : 'Tính năng VIP đã mở miễn phí'}</h3>
         </div>
         <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
       </div>
@@ -671,66 +586,55 @@ function openVipCheckoutModal(plan, kind = 'vip') {
         <div style="font-size:32px;font-weight:800;color:var(--jade)" class="tabular">0đ</div>
         <p style="font-size:13.5px;color:var(--ink-secondary);margin-top:6px;line-height:1.5">
           ${kind === 'owner'
-            ? 'Giai đoạn đầu ưu tiên cộng đồng đóng góp, mở miễn phí toàn bộ quyền lợi <strong>Chủ quán</strong> (quản lý quán, gắn voucher, xem thống kê).'
-            : 'Hiện toàn bộ tính năng <strong>VIP</strong> đã được mở sẵn miễn phí cho mọi người dùng! Bấm xác nhận nếu bạn muốn gắn huy hiệu VIP trên tài khoản.'}
+            ? 'Giai đoạn đầu mở miễn phí toàn bộ quyền <strong>Chủ quán</strong> (quản lý quán do bạn đóng góp hoặc Admin gán quyền, cập nhật giờ bán, SĐT, voucher).'
+            : 'Hiện toàn bộ tính năng <strong>VIP</strong> đã được mở sẵn miễn phí cho mọi người dùng — không cần đăng ký hay thanh toán!'}
         </p>
         <p style="font-size:12px;color:var(--ink-muted);margin-top:8px">
-          (Giá dự kiến ở giai đoạn sau khi cộng đồng lớn mạnh: ${formatVND(plan.price)}/tháng)
+          (Giá dự kiến khi thu phí trong tương lai: ${formatVND(plan.price)}/tháng)
         </p>
       </div>
       <button class="btn btn-jade btn-lg btn-block" id="btn-free-activate" type="button">
-        ${kind === 'owner' ? 'Nâng cấp Chủ quán miễn phí ngay' : 'Kích hoạt huy hiệu VIP miễn phí'}
+        ${kind === 'owner' ? 'Mở Cổng Chủ quán miễn phí ngay' : 'Đã hiểu, quay lại trải nghiệm'}
       </button>
     `);
-    document.getElementById('btn-free-activate')?.addEventListener('click', applyUpgrade);
+    document.getElementById('btn-free-activate')?.addEventListener('click', async (e) => {
+      if (kind !== 'owner') {
+        closeModal();
+        return;
+      }
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = 'Đang kích hoạt...';
+      try {
+        await setCloudOwnerUpgraded(true);
+        updateState((st) => { st.ownerUpgraded = true; });
+        ui.accountTab = 'owner';
+        closeModal();
+        showToast('Đã bật Cổng Chủ quán miễn phí!', 'success');
+        refreshChrome();
+        switchView('account');
+      } catch {
+        btn.disabled = false;
+        btn.textContent = 'Mở Cổng Chủ quán miễn phí ngay';
+        showToast('Không thể kích hoạt lúc này — vui lòng thử lại.', 'warn');
+      }
+    });
     return;
   }
 
   openModal(`
     <div class="modal-head">
       <div>
-        <span class="badge badge-gold" style="margin-bottom:6px">Xem trước VietQR tự động</span>
-        <h3 class="modal-title">${kind === 'owner' ? 'Nâng cấp gói Chủ quán' : 'Nâng cấp tài khoản VIP'} — ${escapeHtml(plan.label)}</h3>
+        <span class="badge badge-gold" style="margin-bottom:6px">Thông báo gói nâng cấp</span>
+        <h3 class="modal-title">${kind === 'owner' ? 'Gói Chủ quán' : 'Gói VIP'} — ${escapeHtml(plan.label)}</h3>
       </div>
       <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
     </div>
-    <div class="qr-box">
-      <svg width="164" height="164" viewBox="0 0 164 164" aria-label="Mã QR mô phỏng" style="background:#fff;padding:10px;border-radius:12px;border:1px solid var(--border)">
-        <rect x="6" y="6" width="44" height="44" rx="4" fill="#1F1A17"/>
-        <rect x="13" y="13" width="30" height="30" rx="2" fill="#fff"/>
-        <rect x="20" y="20" width="16" height="16" rx="1" fill="#D94E28"/>
-        <rect x="114" y="6" width="44" height="44" rx="4" fill="#1F1A17"/>
-        <rect x="121" y="13" width="30" height="30" rx="2" fill="#fff"/>
-        <rect x="128" y="20" width="16" height="16" rx="1" fill="#1F1A17"/>
-        <rect x="6" y="114" width="44" height="44" rx="4" fill="#1F1A17"/>
-        <rect x="13" y="121" width="30" height="30" rx="2" fill="#fff"/>
-        <rect x="20" y="128" width="16" height="16" rx="1" fill="#1F1A17"/>
-        <rect x="64" y="14" width="12" height="12" fill="#1F1A17"/>
-        <rect x="86" y="14" width="14" height="14" fill="#1F1A17"/>
-        <rect x="64" y="38" width="22" height="12" fill="#1F1A17"/>
-        <rect x="62" y="62" width="40" height="40" rx="4" fill="#D94E28"/>
-        <text x="82" y="88" text-anchor="middle" fill="#fff" font-size="16" font-weight="800" font-family="sans-serif">QR</text>
-        <rect x="14" y="64" width="14" height="14" fill="#1F1A17"/>
-        <rect x="34" y="76" width="14" height="14" fill="#1F1A17"/>
-        <rect x="118" y="64" width="16" height="12" fill="#1F1A17"/>
-        <rect x="138" y="82" width="14" height="22" fill="#1F1A17"/>
-        <rect x="64" y="116" width="16" height="16" fill="#1F1A17"/>
-        <rect x="88" y="126" width="26" height="12" fill="#1F1A17"/>
-        <rect x="122" y="120" width="28" height="28" rx="3" fill="#1F1A17"/>
-      </svg>
-      <div>
-        <div style="font-size:22px;font-weight:800;color:var(--brand)" class="tabular">${formatVND(plan.price)}</div>
-        <div style="font-size:13px;color:var(--ink-secondary);margin-top:4px">
-          ${escapeHtml(s.config.vietQr.bankName)}<br>
-          STK: <strong class="tabular">${escapeHtml(s.config.vietQr.accountNo)}</strong> · ${escapeHtml(s.config.vietQr.accountHolder)}<br>
-          Nội dung: <strong>${code}</strong>
-        </div>
-      </div>
-    </div>
-    <p style="font-size:12.5px;color:var(--ink-secondary);margin:12px 0">${escapeHtml(s.config.vietQr.note)}</p>
-    <button class="btn btn-gold btn-block" id="btn-simulate-paid" type="button">Mô phỏng thanh toán thành công (tự kích hoạt)</button>
+    <p style="font-size:14px;color:var(--ink-secondary);line-height:1.5;margin-bottom:14px">
+      Giá niêm yết: <strong class="tabular">${formatVND(plan.price)}</strong>. Cổng thanh toán tự động VietQR sẽ được Admin bật khi chính thức thu phí. Vui lòng liên hệ quản trị viên để kích hoạt thủ công.
+    </p>
+    <button class="btn btn-primary btn-block" type="button" data-close-modal>Đóng</button>
   `);
-  document.getElementById('btn-simulate-paid')?.addEventListener('click', applyUpgrade);
 }
 
 function getPlaceGalleryItems(place) {
@@ -845,13 +749,7 @@ function renderDetailReviewsSection(container, placeId, uiState = { editingId: n
   const allReviews = getMergedReviews();
   const placeReviews = allReviews
     .filter((r) => r.placeId === placeId)
-    .sort((a, b) => {
-      // Đưa bình luận thật trên Firebase lên trước bình luận mẫu
-      const aSample = a.isSample ? 1 : 0;
-      const bSample = b.isSample ? 1 : 0;
-      if (aSample !== bSample) return aSample - bSample;
-      return (b.at || 0) - (a.at || 0);
-    });
+    .sort((a, b) => (b.at || 0) - (a.at || 0));
   const summary = getPlaceReviewSummary(allReviews, placeId);
 
   const editingRev = uiState.editingId
@@ -887,10 +785,8 @@ function renderDetailReviewsSection(container, placeId, uiState = { editingId: n
       ? `
       <div class="review-login-prompt">
         <div>
-          <strong>${isGuest ? 'Bạn đã ăn ở đây?' : 'Đồng bộ bình luận thật lên Firebase'}</strong>
-          <p>${isGuest
-            ? 'Đăng nhập Google để chấm sao, bình luận lưu thật trên Firebase cho cả cộng đồng xem.'
-            : 'Bạn đang dùng tài khoản test cục bộ. Đăng nhập Google để bình luận lưu thật trên Firebase.'}</p>
+          <strong>Bạn đã ăn ở đây?</strong>
+          <p>Đăng nhập Google để chấm sao, bình luận và chia sẻ cảm nhận thật cho cộng đồng.</p>
           ${ui.authExternalUrl ? `<a class="auth-link-btn" href="${escapeHtml(ui.authExternalUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:6px">Mở trên trình duyệt để đăng nhập Google ›</a>` : ''}
         </div>
         <button class="btn btn-google btn-sm" type="button" id="rev-google-btn">${GOOGLE_ICON_SVG}<span>Đăng nhập Google</span></button>
@@ -948,7 +844,6 @@ function renderDetailReviewsSection(container, placeId, uiState = { editingId: n
                       <strong>${escapeHtml(r.by || 'Thành viên')}</strong>
                       ${renderRoleBadge(r.userRole)}
                       ${isOwn ? '<span class="badge badge-neutral">Bạn</span>' : ''}
-                      ${r.isSample ? '<span class="badge badge-neutral">Mẫu</span>' : ''}
                     </div>
                     <div class="review-date-line tabular">
                       ${r.rating ? `<span class="review-stars" aria-label="${r.rating} trên 5 sao">${renderStarsText(r.rating)}</span> · ` : ''}
@@ -1184,7 +1079,6 @@ function openPlaceDetailModal(place) {
           <span class="badge ${open ? 'badge-fresh' : 'badge-fav'}">${open ? 'Đang mở' : `Mở ${formatHour(place.openHour)}`}</span>
           <span class="badge badge-gold tabular" id="detail-header-star" ${revSum.avg !== null ? '' : 'hidden'}>${revSum.avg !== null ? `★ ${revSum.avg.toFixed(1)} (${revSum.ratedCount})` : ''}</span>
           ${place.verified ? '<span class="badge badge-gold">Đã kiểm chứng</span>' : ''}
-          ${place.isSample ? '<span class="badge badge-neutral">Mẫu</span>' : ''}
         </div>
         <h3 class="modal-title" style="margin-top:6px">${escapeHtml(place.name)}</h3>
       </div>
@@ -1438,7 +1332,7 @@ function renderPickView() {
     </div>
 
     <p class="muted-foot">
-      Dữ liệu quán hiện là <strong>dữ liệu mẫu tại phường Bắc Giang</strong> để dùng thử tính năng. Bản xem trước lưu cục bộ trên trình duyệt — bạn có thể thêm, sửa hoặc xuất sao lưu JSON trong mục Tài khoản.
+      Dữ liệu quán ngon &amp; bình luận tại <strong>${escapeHtml(area.ward)}</strong> được cộng đồng cùng đóng góp và đồng bộ trực tiếp trên <strong>Firebase</strong>. Biết quán ngon? Ghé mục <strong>Đóng góp</strong> để chia sẻ ngay!
     </p>
   `;
 
@@ -1559,21 +1453,36 @@ function renderPickView() {
   const stage = root.querySelector('#pick-stage');
   if (ui.pickMode === 'list') {
     if (!results.length) {
-      stage.innerHTML = `
-        <div class="empty-state">
-          <h3>Chưa có quán nào khớp hết tiêu chí</h3>
-          <p>Thử chọn thêm loại món khác, tắt "Đang mở lúc này" hoặc tắt chế độ Đổi gió nhé.</p>
-          <button class="btn btn-primary btn-sm" id="stage-reset-btn" type="button">Xem tất cả quán trong khung giờ</button>
-        </div>`;
-      stage.querySelector('#stage-reset-btn')?.addEventListener('click', () => {
-        ui.filters.foodTypes = [];
-        ui.filters.priceTier = 'all';
-        ui.filters.street = 'all';
-        ui.filters.tags = [];
-        ui.filters.onlyOpen = false;
-        ui.filters.freshMode = false;
-        renderPickView();
-      });
+      const totalApprovedInArea = s.places.filter(
+        (p) => p.status === 'approved' && p.areaId === s.currentAreaId
+      ).length;
+      if (!ui.cloudPlacesLoaded) {
+        stage.innerHTML = `<div class="empty-state"><h3>Đang tải danh sách quán...</h3><p>Đang đồng bộ dữ liệu trực tiếp từ Firebase.</p></div>`;
+      } else if (totalApprovedInArea === 0) {
+        stage.innerHTML = `
+          <div class="empty-state">
+            <h3>Sẵn sàng đón quán ngon đầu tiên tại ${escapeHtml(area.ward)}!</h3>
+            <p>Web đã chính thức đi vào hoạt động với dữ liệu sạch. Hãy đóng góp quán quen đầu tiên của bạn cho cộng đồng nhé.</p>
+            <button class="btn btn-primary" id="stage-first-submit" type="button">Đóng góp quán đầu tiên</button>
+          </div>`;
+        stage.querySelector('#stage-first-submit')?.addEventListener('click', () => switchView('submit'));
+      } else {
+        stage.innerHTML = `
+          <div class="empty-state">
+            <h3>Chưa có quán nào khớp hết tiêu chí</h3>
+            <p>Thử chọn thêm loại món khác, tắt "Đang mở lúc này" hoặc tắt chế độ Đổi gió nhé.</p>
+            <button class="btn btn-primary btn-sm" id="stage-reset-btn" type="button">Xem tất cả quán trong khung giờ</button>
+          </div>`;
+        stage.querySelector('#stage-reset-btn')?.addEventListener('click', () => {
+          ui.filters.foodTypes = [];
+          ui.filters.priceTier = 'all';
+          ui.filters.street = 'all';
+          ui.filters.tags = [];
+          ui.filters.onlyOpen = false;
+          ui.filters.freshMode = false;
+          renderPickView();
+        });
+      }
     } else {
       const top = results.slice(0, 3);
       stage.innerHTML = `
@@ -1714,7 +1623,11 @@ function renderExploreView() {
 
     ${list.length
       ? `<div class="places-grid">${list.map((p) => renderPlaceCard(p)).join('')}</div>`
-      : `<div class="empty-state"><h3>Không tìm thấy quán phù hợp</h3><p>Thử đổi từ khóa hoặc đóng góp quán mới bạn biết cho cộng đồng!</p><button class="btn btn-primary btn-sm" id="explore-to-submit" type="button">Đóng góp quán mới</button></div>`}
+      : !ui.cloudPlacesLoaded
+        ? `<div class="empty-state"><h3>Đang tải danh sách quán...</h3><p>Đang đồng bộ dữ liệu trực tiếp từ Firebase.</p></div>`
+        : s.places.filter((p) => p.status === 'approved' && p.areaId === s.currentAreaId).length === 0
+          ? `<div class="empty-state"><h3>Chưa có quán nào tại ${escapeHtml(area.ward)}</h3><p>Hãy là người đầu tiên đóng góp quán ngon thật kèm ảnh &amp; ghim Maps cho cộng đồng!</p><button class="btn btn-primary" id="explore-to-submit" type="button">Đóng góp quán đầu tiên</button></div>`
+          : `<div class="empty-state"><h3>Không tìm thấy quán phù hợp</h3><p>Thử đổi từ khóa hoặc đóng góp quán mới bạn biết cho cộng đồng!</p><button class="btn btn-primary btn-sm" id="explore-to-submit" type="button">Đóng góp quán mới</button></div>`}
   `;
 
   bindPlaceActions(root);
@@ -1936,12 +1849,10 @@ function renderSubmitView() {
   `;
 
   root.querySelector('#sub-go-login')?.addEventListener('click', () => {
-    ui.authTab = 'login';
     ui.authError = '';
     switchView('account');
   });
   root.querySelector('#sub-go-register')?.addEventListener('click', () => {
-    ui.authTab = 'register';
     ui.authError = '';
     switchView('account');
   });
@@ -2204,9 +2115,9 @@ function renderSubmitView() {
   });
   syncHoursUI();
 
-  root.querySelector('#submit-place-form')?.addEventListener('submit', (e) => {
+  root.querySelector('#submit-place-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (!requireLogin('Bạn cần đăng nhập hoặc đăng ký để đóng góp quán ngon!')) return;
+    if (!requireLogin('Vui lòng đăng nhập Google để đóng góp quán ngon lên hệ thống!')) return;
     const selectedFoodTypes = [...ui.draftSubmit.selectedFoodTypes];
     if (!selectedFoodTypes.length) {
       showToast(
@@ -2267,60 +2178,57 @@ function renderSubmitView() {
     const location = ui.draftSubmit.locationResult.location;
 
     const slotText = selectedSlots.map((id) => MEAL_SLOTS.find((m) => m.id === id)?.label || id).join(', ');
+    const submitBtn = root.querySelector('#submit-place-form button[type="submit"]');
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Đang gửi quán lên Firebase...';
+    }
     const status = canPublishDirectly() ? 'approved' : 'pending';
-    updateState((st) => {
-      st.places.unshift({
-        id: 'p-user-' + Date.now(),
-        name,
-        areaId: st.currentAreaId,
-        street,
-        address,
-        phone: phoneRaw,
-        venueType,
-        slots: selectedSlots,
-        foodTypes: selectedFoodTypes,
-        cuisine,
-        priceMin,
-        priceMax,
-        priceTier,
-        distanceKm: Number((0.6 + Math.random() * 1.4).toFixed(1)),
-        openHour,
-        closeHour,
-        tags,
-        image: coverImage,
-        coverImage,
-        venueImage,
-        images: uploadedImages,
-        location,
-        reason,
-        parking,
-        verified: status === 'approved',
-        status,
-        submittedBy: st.currentUserName,
-        isSample: false,
-        stats: { views: 0, goClicks: 0, returnYes: 0, returnMaybe: 0, returnNo: 0 },
-        voucher: '',
-      });
-      const acc = st.accounts.find((a) => a.id === st.currentUserId);
-      if (acc) acc.contributions = (acc.contributions || 0) + 1;
-      const uRow = st.users.find((u) => u.id === st.currentUserId);
-      if (uRow) uRow.contributions = (uRow.contributions || 0) + 1;
-      addAudit(
-        status === 'approved'
-          ? `Đăng thẳng ${getVenueTypeLabel(venueType).toLowerCase()} "${name}" (${formatHour(openHour)}-${formatHour(closeHour)} → ${slotText})`
-          : `Gửi chờ duyệt ${getVenueTypeLabel(venueType).toLowerCase()} "${name}" (${formatHour(openHour)}-${formatHour(closeHour)} → ${slotText})`
+    try {
+      await createCloudPlace(
+        {
+          name,
+          areaId: getState().currentAreaId,
+          street,
+          address,
+          phone: phoneRaw,
+          venueType,
+          slots: selectedSlots,
+          foodTypes: selectedFoodTypes,
+          cuisine,
+          priceMin,
+          priceMax,
+          priceTier,
+          distanceKm: 1.0,
+          openHour,
+          closeHour,
+          tags,
+          coverImage,
+          venueImage: venueImage || '',
+          location,
+          reason,
+          parking,
+          verified: isFirebaseAdminUser(),
+          voucher: '',
+        },
+        {
+          status,
+          submittedBy: getState().currentUserName,
+        }
       );
-    });
-
-    if (!wasLastSaveOk()) {
-      showToast('Lưu ý: bộ nhớ trình duyệt gần đầy — ảnh vẫn hiển thị phiên này nhưng hãy xuất sao lưu JSON hoặc kết nối lưu trữ đám mây ở Giai đoạn 2.', 'warn');
-    } else {
       showToast(
         status === 'approved'
-          ? `Đã đăng thẳng "${name}" vào khung: ${slotText}!`
-          : `Đã gửi "${name}" chờ duyệt (tự xếp: ${slotText}).`,
+          ? `Đã đăng thẳng "${name}" lên hệ thống (khung: ${slotText})!`
+          : `Đã gửi "${name}" chờ Admin duyệt (tự xếp: ${slotText}).`,
         'success'
       );
+    } catch (err) {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = status === 'approved' ? 'Đăng thẳng quán lên hệ thống' : 'Gửi đóng góp quán ngon';
+      }
+      showToast(err?.message || 'Không gửi được quán lên Firebase — vui lòng kiểm tra mạng và thử lại.', 'warn');
+      return;
     }
 
     // Xóa nháp sau khi gửi thành công
@@ -2467,148 +2375,41 @@ function getInitials(name = '') {
   return (parts[parts.length - 1][0] || '?').toUpperCase();
 }
 
-function bindPasswordToggles(root) {
-  root.querySelectorAll('.pw-toggle').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const input = document.getElementById(btn.dataset.target);
-      if (!input) return;
-      const show = input.type === 'password';
-      input.type = show ? 'text' : 'password';
-      btn.textContent = show ? 'Ẩn' : 'Hiện';
-    });
-  });
-}
-
 function renderGuestAuthView(root) {
-  const s = getState();
-  const demoAccounts = (s.accounts || []).filter((a) => a.isDemo);
-
   root.innerHTML = `
     <div class="auth-shell">
       <div style="text-align:center">
         <img src="./assets/icon-192.svg" alt="Logo Ăn gì hôm nay" width="68" height="68" style="margin:0 auto 10px;border-radius:18px;box-shadow:0 8px 22px rgba(173,52,22,0.24)">
         <span class="badge badge-neutral" style="margin-bottom:6px">Bạn đang truy cập với tư cách Khách</span>
         <h1 class="section-title" style="font-size:24px">Tài khoản Ăn gì hôm nay</h1>
-        <p class="section-sub">Đăng nhập hoặc tạo tài khoản miễn phí để lưu quán ruột, chống ăn lặp và đóng góp quán mới.</p>
+        <p class="section-sub">Đăng nhập bằng Google để bình luận, chấm sao, đóng góp quán ngon và lưu sổ tay quán ruột.</p>
       </div>
 
       <div class="surface-card">
-        <div class="google-auth-box">
-          <div style="font-size:13.5px;font-weight:700;color:var(--ink-primary)">Đăng nhập nhanh (đồng bộ Firebase)</div>
-          <p style="font-size:12.5px;color:var(--ink-secondary);margin-top:2px">Bình luận, chấm sao &amp; chỉnh sửa của bạn sẽ lưu thật cho cả cộng đồng.</p>
-          <button class="btn btn-google btn-lg btn-block" id="btn-google-signin" type="button" style="margin-top:10px">
-            ${GOOGLE_ICON_SVG}
-            <span>Đăng nhập bằng Google</span>
-          </button>
-          ${ui.authExternalUrl ? `<a class="auth-link-btn" href="${escapeHtml(ui.authExternalUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:8px">Mở trên trình duyệt để đăng nhập Google ›</a>` : ''}
-        </div>
-        <div class="auth-or"><span>hoặc tài khoản test cục bộ</span></div>
-
-        <div class="auth-tabs" role="tablist">
-          <button class="auth-tab ${ui.authTab === 'login' ? 'active' : ''}" data-authtab="login" type="button">Đăng nhập</button>
-          <button class="auth-tab ${ui.authTab === 'register' ? 'active' : ''}" data-authtab="register" type="button">Đăng ký</button>
-        </div>
+        <ul class="auth-benefits" style="margin-bottom:16px">
+          <li><strong>Bình luận &amp; chấm sao</strong> đồng bộ trực tiếp cho cả cộng đồng</li>
+          <li><strong>Đóng góp quán ngon</strong> kèm ảnh thật &amp; vị trí Google Maps</li>
+          <li>Lưu lịch sử <strong>Đã ăn</strong> để chống lặp lại quán cũ</li>
+          <li><strong>Miễn phí hoàn toàn</strong> trong giai đoạn mở rộng cộng đồng</li>
+        </ul>
 
         ${ui.authError ? `<div class="auth-error" style="margin-bottom:14px">${escapeHtml(ui.authError)}</div>` : ''}
 
-        ${ui.authTab === 'login' ? `
-          <form id="form-login" class="form-grid">
-            <div class="field">
-              <label for="login-id">Email hoặc Số điện thoại</label>
-              <input class="input" id="login-id" required autocomplete="username" placeholder="VD: thanhvien@angihomnay.vn hoặc 0912345678">
-            </div>
-            <div class="field">
-              <div style="display:flex;justify-content:space-between;align-items:center">
-                <label for="login-pw" style="margin:0">Mật khẩu</label>
-                <button class="auth-link-btn" id="btn-go-forgot" type="button">Quên mật khẩu?</button>
-              </div>
-              <div class="pw-wrap">
-                <input class="input" id="login-pw" type="password" required autocomplete="current-password" placeholder="Nhập mật khẩu">
-                <button class="pw-toggle" data-target="login-pw" type="button">Hiện</button>
-              </div>
-            </div>
-            <button class="btn btn-primary btn-lg btn-block" type="submit">Đăng nhập</button>
-          </form>
-        ` : ui.authTab === 'register' ? `
-          <form id="form-register" class="form-grid">
-            <ul class="auth-benefits">
-              <li>Tự động lưu lịch sử <strong>Đã ăn</strong> để chống lặp lại quán cũ</li>
-              <li>Lưu danh sách quán ruột, đánh giá 3 câu &amp; đóng góp quán ngon</li>
-              <li>Miễn phí mãi mãi, có cơ hội lên <strong>Thổ địa uy tín</strong></li>
-            </ul>
-            <div class="field">
-              <label for="reg-name">Họ và tên hiển thị *</label>
-              <input class="input" id="reg-name" required placeholder="VD: Nguyễn Văn An">
-            </div>
-            <div class="field">
-              <label for="reg-id">Email hoặc Số điện thoại *</label>
-              <input class="input" id="reg-id" required placeholder="VD: an@gmail.com hoặc 0912345678">
-            </div>
-            <div class="field">
-              <label for="reg-pw">Mật khẩu (tối thiểu 6 ký tự) *</label>
-              <div class="pw-wrap">
-                <input class="input" id="reg-pw" type="password" required minlength="6" autocomplete="new-password" placeholder="Nhập mật khẩu">
-                <button class="pw-toggle" data-target="reg-pw" type="button">Hiện</button>
-              </div>
-            </div>
-            <div class="field">
-              <label for="reg-pw2">Nhập lại mật khẩu *</label>
-              <div class="pw-wrap">
-                <input class="input" id="reg-pw2" type="password" required minlength="6" autocomplete="new-password" placeholder="Nhập lại mật khẩu">
-                <button class="pw-toggle" data-target="reg-pw2" type="button">Hiện</button>
-              </div>
-            </div>
-            <button class="btn btn-primary btn-lg btn-block" type="submit">Tạo tài khoản miễn phí</button>
-          </form>
-        ` : `
-          <form id="form-forgot" class="form-grid">
-            <p style="font-size:13.5px;color:var(--ink-secondary)">Nhập Email hoặc Số điện thoại đã đăng ký để đặt lại mật khẩu mới (bản mô phỏng cục bộ).</p>
-            <div class="field">
-              <label for="fg-id">Email hoặc Số điện thoại *</label>
-              <input class="input" id="fg-id" required placeholder="VD: thanhvien@angihomnay.vn">
-            </div>
-            <div class="field">
-              <label for="fg-pw">Mật khẩu mới (tối thiểu 6 ký tự) *</label>
-              <div class="pw-wrap">
-                <input class="input" id="fg-pw" type="password" required minlength="6" placeholder="Mật khẩu mới">
-                <button class="pw-toggle" data-target="fg-pw" type="button">Hiện</button>
-              </div>
-            </div>
-            <div class="field">
-              <label for="fg-pw2">Nhập lại mật khẩu mới *</label>
-              <input class="input" id="fg-pw2" type="password" required minlength="6" placeholder="Nhập lại mật khẩu mới">
-            </div>
-            <button class="btn btn-primary btn-block" type="submit">Đặt lại mật khẩu</button>
-            <button class="btn btn-secondary btn-sm btn-block" id="btn-back-login" type="button">Quay lại Đăng nhập</button>
-          </form>
-        `}
-      </div>
+        <button class="btn btn-google btn-lg btn-block" id="btn-google-signin" type="button">
+          ${GOOGLE_ICON_SVG}
+          <span>Đăng nhập bằng Google</span>
+        </button>
 
-      <div class="surface-card">
-        <div style="margin-bottom:10px">
-          <div style="font-size:13.5px;font-weight:800">Dùng thử nhanh tài khoản mẫu</div>
-          <p style="font-size:12px;color:var(--ink-secondary);margin-top:2px">Bấm 1 chạm để kiểm thử từng quyền (hoặc tự đăng nhập bằng mật khẩu <code>123456</code>):</p>
-        </div>
-        <div class="demo-acc-grid">
-          ${demoAccounts
-            .map(
-              (a) => `
-            <button type="button" class="role-opt demo-login-btn" data-aid="${a.id}">
-              <div class="role-opt-name">${ROLE_DEFS[a.role]?.label || a.role}</div>
-              <div class="role-opt-desc">${escapeHtml(a.name)}</div>
-            </button>`
-            )
-            .join('')}
-        </div>
+        ${ui.authExternalUrl
+          ? `<div style="text-align:center;margin-top:10px"><a class="auth-link-btn" href="${escapeHtml(ui.authExternalUrl)}" target="_blank" rel="noopener noreferrer">Mở trên trình duyệt ngoài để đăng nhập Google ›</a></div>`
+          : ''}
       </div>
 
       <p class="muted-foot" style="margin-top:0">
-        Bản xem trước lưu cục bộ trên trình duyệt (mật khẩu đã băm SHA-256). Khi chạy cộng đồng thật, phần này sẽ nối với hệ thống đăng nhập bảo mật trên máy chủ.
+        Đăng nhập bảo mật qua <strong>Firebase Auth (Google)</strong>. Không lưu trữ mật khẩu riêng trên web.
       </p>
     </div>
   `;
-
-  bindPasswordToggles(root);
 
   root.querySelector('#btn-google-signin')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
@@ -2618,7 +2419,7 @@ function renderGuestAuthView(root) {
       const user = await signInWithGoogle();
       if (user) {
         ui.authExternalUrl = '';
-        showToast(`Xin chào ${user.displayName || 'bạn'}! Đã đăng nhập bằng Google.`, 'success');
+        showToast(`Xin chào ${user.displayName || 'bạn'}!`, 'success');
       }
     } catch (err) {
       ui.authError = err.message || 'Không thể đăng nhập bằng Google.';
@@ -2628,118 +2429,27 @@ function renderGuestAuthView(root) {
       renderAccountView();
     }
   });
-
-  root.querySelectorAll('[data-authtab]').forEach((b) => {
-    b.addEventListener('click', () => {
-      ui.authTab = b.dataset.authtab;
-      ui.authError = '';
-      renderAccountView();
-    });
-  });
-
-  root.querySelector('#btn-go-forgot')?.addEventListener('click', () => {
-    ui.authTab = 'forgot';
-    ui.authError = '';
-    renderAccountView();
-  });
-
-  root.querySelector('#btn-back-login')?.addEventListener('click', () => {
-    ui.authTab = 'login';
-    ui.authError = '';
-    renderAccountView();
-  });
-
-  root.querySelector('#form-login')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    ui.authError = '';
-    try {
-      const acc = await loginAccount({
-        identifier: root.querySelector('#login-id').value,
-        password: root.querySelector('#login-pw').value,
-      });
-      ui.accountTab = acc.role === 'admin' ? 'admin' : acc.role === 'owner' ? 'owner' : 'history';
-      showToast(`Chào mừng trở lại, ${acc.name}!`, 'success');
-      refreshChrome();
-      renderAccountView();
-    } catch (err) {
-      ui.authError = err.message || 'Đăng nhập chưa thành công.';
-      renderAccountView();
-    }
-  });
-
-  root.querySelector('#form-register')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    ui.authError = '';
-    try {
-      const acc = await registerAccount({
-        name: root.querySelector('#reg-name').value,
-        identifier: root.querySelector('#reg-id').value,
-        password: root.querySelector('#reg-pw').value,
-        confirmPassword: root.querySelector('#reg-pw2').value,
-      });
-      ui.accountTab = 'history';
-      showToast(`Đăng ký thành công! Chào ${acc.name}.`, 'success');
-      refreshChrome();
-      renderAccountView();
-    } catch (err) {
-      ui.authError = err.message || 'Đăng ký chưa thành công.';
-      renderAccountView();
-    }
-  });
-
-  root.querySelector('#form-forgot')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    ui.authError = '';
-    try {
-      const acc = await resetDemoPassword({
-        identifier: root.querySelector('#fg-id').value,
-        newPassword: root.querySelector('#fg-pw').value,
-        confirmPassword: root.querySelector('#fg-pw2').value,
-      });
-      ui.authTab = 'login';
-      showToast(`Đã đặt lại mật khẩu cho ${acc.name}. Bạn hãy đăng nhập lại nhé!`, 'success');
-      renderAccountView();
-    } catch (err) {
-      ui.authError = err.message || 'Không đặt lại được mật khẩu.';
-      renderAccountView();
-    }
-  });
-
-  root.querySelectorAll('.demo-login-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      try {
-        const acc = loginAsDemoAccount(btn.dataset.aid);
-        ui.authError = '';
-        ui.accountTab = acc.role === 'admin' ? 'admin' : acc.role === 'owner' ? 'owner' : 'history';
-        showToast(`Đã đăng nhập mẫu: ${acc.name} (${ROLE_DEFS[acc.role]?.label})`, 'success');
-        refreshChrome();
-        renderAccountView();
-      } catch (err) {
-        showToast(err.message, 'warn');
-      }
-    });
-  });
 }
 
 function renderAccountView() {
   const root = document.getElementById('view-account');
   const s = getState();
 
-  if (s.currentRole === 'guest') {
+  if (!isFirebaseSignedIn() || s.currentRole === 'guest') {
     renderGuestAuthView(root);
     return;
   }
 
-  const acc = getCurrentAccount();
+  const fbUser = getFirebaseUser();
+  const isAdmin = s.currentRole === 'admin' || isFirebaseAdminUser(fbUser);
+  const canOpenOwner = isAdmin || s.currentRole === 'owner' || Boolean(s.ownerUpgraded);
   const pendingCount = s.places.filter((p) => p.status === 'pending').length;
-  const isOwnerOrAdmin = s.currentRole === 'owner' || s.currentRole === 'admin';
-  const isAdmin = s.currentRole === 'admin';
 
   const tabs = [
     { id: 'history', label: `Đã ăn (${s.history.length})` },
     { id: 'favorites', label: `Đã lưu (${s.favorites.length})` },
     { id: 'profile', label: 'Hồ sơ' },
-    ...(isOwnerOrAdmin && s.config.featureFlags.ownerPortal ? [{ id: 'owner', label: 'Cổng Chủ quán' }] : []),
+    ...(canOpenOwner && s.config.featureFlags.ownerPortal ? [{ id: 'owner', label: 'Cổng Chủ quán' }] : []),
     ...(isAdmin ? [{ id: 'admin', label: `Quản trị${pendingCount ? ` (${pendingCount})` : ''}` }] : []),
   ];
 
@@ -2747,25 +2457,29 @@ function renderAccountView() {
     ui.accountTab = 'history';
   }
 
-  const vipExpLabel = s.vipExpiresAt && s.vipExpiresAt > Date.now()
-    ? `Hạn VIP: ${formatDateVi(s.vipExpiresAt)}`
-    : '';
-  const reviewCount = getMergedReviews().filter(
-    (r) => (r.userId && r.userId === s.currentUserId) || (!r.userId && r.by === s.currentUserName)
-  ).length;
-  const contribCount = acc?.contributions || 0;
+  const reviewCount = getMergedReviews().filter((r) => r.userId && r.userId === fbUser?.uid).length;
+  const contribCount = s.places.filter((p) => p.submittedByUid && p.submittedByUid === fbUser?.uid).length;
+  const roleBadgeClass =
+    s.currentRole === 'vip' ? 'badge-gold'
+      : s.currentRole === 'trusted' ? 'badge-fresh'
+        : s.currentRole === 'owner' ? 'badge-blue'
+          : isAdmin ? 'badge-fav'
+            : 'badge-neutral';
+  const avatarHtml = s.photoURL
+    ? `<img class="profile-avatar" src="${escapeHtml(s.photoURL)}" alt="${escapeHtml(s.currentUserName)}" style="object-fit:cover" referrerpolicy="no-referrer">`
+    : `<div class="profile-avatar" aria-hidden="true">${escapeHtml(getInitials(s.currentUserName))}</div>`;
 
   root.innerHTML = `
     <div class="surface-card" style="margin-bottom:var(--space-4)">
       <div class="profile-head">
-        <div class="profile-avatar" aria-hidden="true">${escapeHtml(getInitials(s.currentUserName))}</div>
+        ${avatarHtml}
         <div class="profile-info">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-            <span class="badge ${s.currentRole === 'vip' ? 'badge-gold' : s.currentRole === 'trusted' ? 'badge-fresh' : s.currentRole === 'owner' ? 'badge-blue' : s.currentRole === 'admin' ? 'badge-fav' : 'badge-neutral'}">${ROLE_DEFS[s.currentRole]?.label || s.currentRole}</span>
-            ${vipExpLabel ? `<span class="badge badge-gold tabular">${vipExpLabel}</span>` : ''}
+            <span class="badge ${roleBadgeClass}">${ROLE_DEFS[isAdmin ? 'admin' : s.currentRole]?.label || s.currentRole}</span>
+            ${isFreeLaunchMode() ? '<span class="badge badge-fresh">VIP Free</span>' : ''}
           </div>
           <h1 class="section-title" style="margin-top:4px">${escapeHtml(s.currentUserName)}</h1>
-          <p class="section-sub">${escapeHtml(acc?.email || acc?.phone || '')}${acc?.email && acc?.phone ? ` · ${escapeHtml(acc.phone)}` : ''}</p>
+          <p class="section-sub">${escapeHtml(fbUser?.email || '')}</p>
         </div>
         <button class="btn btn-danger-soft btn-sm" id="acc-logout-btn" type="button">Đăng xuất</button>
       </div>
@@ -2786,20 +2500,18 @@ function renderAccountView() {
   `;
 
   root.querySelector('#acc-logout-btn')?.addEventListener('click', async () => {
-    if (isFirebaseSignedIn()) {
-      try {
-        await signOutFirebase();
-      } catch {
-        // Bỏ qua lỗi mạng khi đăng xuất cục bộ
-      }
+    try {
+      await signOutFirebase();
+    } catch {
+      // ignore network errors on sign out
     }
-    logoutAccount();
-    ui.authTab = 'login';
+    clearLocalSession();
     ui.authError = '';
     showToast('Đã đăng xuất — bạn đang ở chế độ Khách.');
     refreshChrome();
     renderAccountView();
   });
+
   root.querySelectorAll('[data-atab]').forEach((b) => {
     b.addEventListener('click', () => {
       ui.accountTab = b.dataset.atab;
@@ -2811,95 +2523,59 @@ function renderAccountView() {
 
   if (ui.accountTab === 'profile') {
     body.innerHTML = `
-      <div class="form-grid" style="max-width:680px">
-        <div class="surface-card form-grid">
-          <h3 style="font-size:17px;font-weight:800">Thông tin cá nhân</h3>
-          <form id="form-edit-profile" class="form-grid">
-            <div class="form-grid cols-2">
-              <div class="field">
-                <label for="prof-name">Tên hiển thị *</label>
-                <input class="input" id="prof-name" required value="${escapeHtml(acc?.name || s.currentUserName)}">
-              </div>
-              <div class="field">
-                <label for="prof-phone">Số điện thoại</label>
-                <input class="input" id="prof-phone" placeholder="VD: 0912345678" value="${escapeHtml(acc?.phone || '')}">
-              </div>
+      <div class="surface-card form-grid" style="max-width:600px">
+        <h3 style="font-size:17px;font-weight:800">Thông tin hiển thị</h3>
+        <form id="form-edit-profile" class="form-grid">
+          <div class="field">
+            <label for="prof-name">Tên hiển thị công khai *</label>
+            <input class="input" id="prof-name" required maxlength="80" value="${escapeHtml(s.currentUserName)}">
+          </div>
+          <div class="field">
+            <label>Email Google (chỉ mình bạn thấy)</label>
+            <input class="input" value="${escapeHtml(fbUser?.email || '')}" disabled>
+          </div>
+          <button class="btn btn-primary" type="submit">Lưu thay đổi</button>
+        </form>
+        ${!canOpenOwner ? `
+          <div class="divider"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <div>
+              <strong style="font-size:14px">Bạn là chủ quán ăn / quán nước?</strong>
+              <p style="font-size:12.5px;color:var(--ink-secondary);margin-top:2px">Bật miễn phí Cổng Chủ quán để tự cập nhật giờ bán, SĐT và voucher.</p>
             </div>
-            <div class="field">
-              <label for="prof-note">Khẩu vị / ghi chú sở thích</label>
-              <input class="input" id="prof-note" placeholder="VD: Thích đồ nước ít béo, quán có chỗ đỗ ô tô..." value="${escapeHtml(acc?.favoriteNote || '')}">
-            </div>
-            <button class="btn btn-primary btn-sm" type="submit" style="justify-self:start">Lưu thông tin hồ sơ</button>
-          </form>
-        </div>
-
-        <div class="surface-card form-grid">
-          <h3 style="font-size:17px;font-weight:800">Đổi mật khẩu</h3>
-          <form id="form-change-pw" class="form-grid">
-            <div class="field">
-              <label for="cpw-cur">Mật khẩu hiện tại *</label>
-              <div class="pw-wrap">
-                <input class="input" id="cpw-cur" type="password" required placeholder="Tài khoản mẫu: 123456">
-                <button class="pw-toggle" data-target="cpw-cur" type="button">Hiện</button>
-              </div>
-            </div>
-            <div class="form-grid cols-2">
-              <div class="field">
-                <label for="cpw-new">Mật khẩu mới *</label>
-                <input class="input" id="cpw-new" type="password" required minlength="6" placeholder="Ít nhất 6 ký tự">
-              </div>
-              <div class="field">
-                <label for="cpw-new2">Nhập lại mật khẩu mới *</label>
-                <input class="input" id="cpw-new2" type="password" required minlength="6" placeholder="Nhập lại mật khẩu mới">
-              </div>
-            </div>
-            <button class="btn btn-secondary btn-sm" type="submit" style="justify-self:start">Cập nhật mật khẩu</button>
-          </form>
-        </div>
+            <button class="btn btn-jade btn-sm" id="prof-enable-owner" type="button">Bật Cổng Chủ quán (Free)</button>
+          </div>` : ''}
       </div>`;
 
-    bindPasswordToggles(body);
-    body.querySelector('#form-edit-profile')?.addEventListener('submit', (e) => {
+    body.querySelector('#form-edit-profile')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const newName = body.querySelector('#prof-name').value.trim();
       try {
-        updateAccountProfile({
-          name: body.querySelector('#prof-name').value,
-          phone: body.querySelector('#prof-phone').value,
-          favoriteNote: body.querySelector('#prof-note').value,
-        });
-        showToast('Đã lưu thông tin hồ sơ!', 'success');
+        const clean = await updateCloudMyProfile({ displayName: newName });
+        updateState((st) => { st.currentUserName = clean; });
+        showToast('Đã cập nhật tên hiển thị!', 'success');
         refreshChrome();
         renderAccountView();
       } catch (err) {
-        showToast(err.message, 'warn');
+        showToast(err.message || 'Không lưu được hồ sơ.', 'warn');
       }
     });
 
-    body.querySelector('#form-change-pw')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      try {
-        await changeAccountPassword({
-          currentPassword: body.querySelector('#cpw-cur').value,
-          newPassword: body.querySelector('#cpw-new').value,
-          confirmPassword: body.querySelector('#cpw-new2').value,
-        });
-        showToast('Đã đổi mật khẩu thành công!', 'success');
-        body.querySelector('#form-change-pw').reset();
-      } catch (err) {
-        showToast(err.message, 'warn');
-      }
+    body.querySelector('#prof-enable-owner')?.addEventListener('click', () => {
+      openVipCheckoutModal(s.config.ownerPlans[0], 'owner');
     });
   } else if (ui.accountTab === 'history') {
-    if (!s.history.length) {
+    const validHistory = s.history
+      .map((h) => ({ h, p: s.places.find((x) => x.id === h.placeId) }))
+      .filter((x) => x.p);
+    if (!validHistory.length) {
       body.innerHTML = `<div class="empty-state"><h3>Chưa có lịch sử đi ăn</h3><p>Mỗi lần bấm "Chốt đi!" hoặc "Đã ăn", hệ thống sẽ ghi lại để chống gợi ý trùng.</p></div>`;
       return;
     }
     body.innerHTML = `
       <div class="stack-list">
-        ${s.history
-          .map((h) => {
-            const p = s.places.find((x) => x.id === h.placeId);
-            if (!p) return '';
+        ${validHistory
+          .map(({ h, p }) => {
             const days = Math.floor((Date.now() - h.ateAt) / (24 * 60 * 60 * 1000));
             return `
               <div class="row-item">
@@ -2921,36 +2597,58 @@ function renderAccountView() {
   } else if (ui.accountTab === 'favorites') {
     const favs = s.places.filter((p) => s.favorites.includes(p.id));
     if (!favs.length) {
-      body.innerHTML = `<div class="empty-state"><h3>Chưa lưu quán ruột nào</h3><p>Bấm ♡ Lưu ở các quán ưng ý để dễ tìm lại sau.</p></div>`;
+      body.innerHTML = `<div class="empty-state"><h3>Chưa lưu quán ruột nào</h3><p>Bấm ♡ Lưu ở bảng chi tiết quán để dễ tìm lại sau.</p></div>`;
       return;
     }
     body.innerHTML = `<div class="places-grid">${favs.map((p) => renderPlaceCard(p)).join('')}</div>`;
     bindPlaceActions(body);
   } else if (ui.accountTab === 'owner') {
-    const myPlace = s.places.find((p) => p.id === s.ownerPlaceId) || s.places[0];
-    const rr = getReturnRate(myPlace);
+    const managedPlaces = s.places.filter(
+      (p) => isAdmin || p.ownerUid === fbUser?.uid || p.submittedByUid === fbUser?.uid
+    );
+    if (!managedPlaces.length) {
+      body.innerHTML = `
+        <div class="empty-state">
+          <h3>Bạn chưa có quán nào để quản lý</h3>
+          <p>Hãy gửi thông tin quán của bạn ở mục <strong>Đóng góp</strong>. Quán chờ duyệt bạn có thể chỉnh sửa ngay tại đây, và khi được duyệt Admin sẽ gán quyền chính chủ cho bạn.</p>
+          <button class="btn btn-primary" id="own-go-submit" type="button">Đóng góp quán mới</button>
+        </div>`;
+      body.querySelector('#own-go-submit')?.addEventListener('click', () => switchView('submit'));
+      return;
+    }
+
+    const myPlace = managedPlaces.find((p) => p.id === s.ownerPlaceId) || managedPlaces[0];
+    const rr = getFirebaseReturnStats(myPlace);
+    const revCountPlace = getMergedReviews().filter((r) => r.placeId === myPlace.id).length;
+    const canEditThisPlace =
+      isAdmin || myPlace.ownerUid === fbUser?.uid || (myPlace.submittedByUid === fbUser?.uid && myPlace.status === 'pending');
+
     body.innerHTML = `
       <div class="stat-grid">
-        <div class="stat-card"><div class="stat-num tabular">${myPlace.stats.views || 0}</div><div class="stat-label">Lượt xem quán</div></div>
-        <div class="stat-card"><div class="stat-num tabular">${myPlace.stats.goClicks || 0}</div><div class="stat-label">Lượt bấm Chốt đi</div></div>
+        <div class="stat-card"><div class="stat-num tabular">${revCountPlace}</div><div class="stat-label">Bình luận</div></div>
         <div class="stat-card"><div class="stat-num tabular">${rr ? rr.pct + '%' : '—'}</div><div class="stat-label">Muốn quay lại</div></div>
-        <div class="stat-card"><div class="stat-num">${s.ownerUpgraded ? 'Đã bật' : 'Cơ bản'}</div><div class="stat-label">Gói Chủ quán</div></div>
+        <div class="stat-card"><div class="stat-num">${myPlace.status === 'approved' ? 'Đang mở' : 'Chờ duyệt'}</div><div class="stat-label">Trạng thái</div></div>
+        <div class="stat-card"><div class="stat-num">${isFreeLaunchMode() ? 'Free' : 'Đã bật'}</div><div class="stat-label">Gói Chủ quán</div></div>
       </div>
 
       <div class="surface-card">
-        <h3 style="font-size:17px;font-weight:800;margin-bottom:4px">Quản lý quán chính chủ</h3>
-        <p style="font-size:13px;color:var(--ink-secondary);margin-bottom:14px">Đăng tin &amp; sửa thông tin luôn <strong>miễn phí</strong>. Nâng cấp như VIP để tung voucher &amp; xem thống kê sâu.</p>
+        <h3 style="font-size:17px;font-weight:800;margin-bottom:4px">Quản lý quán</h3>
+        <p style="font-size:13px;color:var(--ink-secondary);margin-bottom:14px">
+          ${canEditThisPlace
+            ? 'Cập nhật trực tiếp giờ bán, SĐT, chỗ đỗ xe, món nổi bật &amp; voucher — đồng bộ ngay lên Firebase.'
+            : 'Quán này đã được duyệt. Nhắn Admin gán quyền chính chủ nếu bạn là chủ quán để chỉnh sửa.'}
+        </p>
         <div class="form-grid">
           <div class="field">
-            <label for="own-place-select">Chọn quán quản lý (mẫu)</label>
+            <label for="own-place-select">Chọn quán (${managedPlaces.length})</label>
             <select class="select" id="own-place-select">
-              ${s.places.filter((p) => p.status === 'approved').map((p) => `<option value="${p.id}" ${p.id === myPlace.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
+              ${managedPlaces.map((p) => `<option value="${p.id}" ${p.id === myPlace.id ? 'selected' : ''}>${escapeHtml(p.name)}${p.status === 'pending' ? ' (chờ duyệt)' : ''}</option>`).join('')}
             </select>
           </div>
           <div class="field">
-            <label>${myPlace.venueType === 'drink' ? 'Loại đồ uống của quán' : 'Loại món ăn của quán'}</label>
+            <label>${myPlace.venueType === 'drink' ? 'Loại đồ uống' : 'Loại món ăn'}</label>
             <div class="chip-row" id="own-foodtypes">
-              ${getAllFoodTypes(myPlace.venueType || 'food').map((ft) => `<button type="button" class="chip ${(myPlace.foodTypes || []).includes(ft.id) ? 'active' : ''}" data-own-ft="${ft.id}">${escapeHtml(ft.label)}</button>`).join('')}
+              ${getAllFoodTypes(myPlace.venueType || 'food').map((ft) => `<button type="button" class="chip ${(myPlace.foodTypes || []).includes(ft.id) ? 'active' : ''}" data-own-ft="${ft.id}" ${canEditThisPlace ? '' : 'disabled'}>${escapeHtml(ft.label)}</button>`).join('')}
             </div>
           </div>
           <div class="hours-box">
@@ -2958,40 +2656,42 @@ function renderAccountView() {
             <div class="hours-row">
               <div class="field">
                 <label for="own-open-time" style="font-size:12px;color:var(--ink-secondary)">Từ giờ</label>
-                <input class="input time-input" id="own-open-time" type="time" value="${formatHour(myPlace.openHour)}">
+                <input class="input time-input" id="own-open-time" type="time" value="${formatHour(myPlace.openHour)}" ${canEditThisPlace ? '' : 'disabled'}>
               </div>
               <span class="hours-arrow" aria-hidden="true">→</span>
               <div class="field">
                 <label for="own-close-time" style="font-size:12px;color:var(--ink-secondary)">Đến giờ</label>
-                <input class="input time-input" id="own-close-time" type="time" value="${formatHour(myPlace.closeHour)}">
+                <input class="input time-input" id="own-close-time" type="time" value="${formatHour(myPlace.closeHour)}" ${canEditThisPlace ? '' : 'disabled'}>
               </div>
             </div>
             <div class="hours-preview" id="own-hours-preview"></div>
           </div>
           <div class="field">
             <label for="own-reason">Mô tả ngắn / món nổi bật</label>
-            <input class="input" id="own-reason" value="${escapeHtml(myPlace.reason)}">
+            <input class="input" id="own-reason" maxlength="500" value="${escapeHtml(myPlace.reason)}" ${canEditThisPlace ? '' : 'disabled'}>
           </div>
           <div class="field">
             <label for="own-phone">Số điện thoại liên hệ (không bắt buộc)</label>
-            <input class="input tabular" id="own-phone" type="tel" value="${escapeHtml(myPlace.phone || '')}" placeholder="VD: 0912 345 678">
+            <input class="input tabular" id="own-phone" type="tel" maxlength="30" value="${escapeHtml(myPlace.phone || '')}" placeholder="VD: 0912 345 678" ${canEditThisPlace ? '' : 'disabled'}>
           </div>
           <div class="form-grid cols-2">
             <div class="field">
               <label for="own-parking">Chỗ để xe</label>
-              <select class="select" id="own-parking">
+              <select class="select" id="own-parking" ${canEditThisPlace ? '' : 'disabled'}>
                 ${PARKING_OPTIONS.map((pk) => `<option value="${pk.id}" ${myPlace.parking === pk.label ? 'selected' : ''}>${escapeHtml(pk.label)}</option>`).join('')}
               </select>
             </div>
             <div class="field">
-              <label for="own-voucher">Voucher dành cho hội viên ${s.ownerUpgraded || isFreeLaunchMode() ? (isFreeLaunchMode() ? '(Đang mở Free)' : '') : '(Cần gói nâng cấp)'}</label>
-              <input class="input" id="own-voucher" value="${escapeHtml(myPlace.voucher || '')}" placeholder="VD: Giảm 10% đơn từ 100k" ${s.ownerUpgraded || isFreeLaunchMode() ? '' : 'disabled'}>
+              <label for="own-voucher">Voucher ưu đãi ${isFreeLaunchMode() ? '(Đang mở Free)' : ''}</label>
+              <input class="input" id="own-voucher" maxlength="200" value="${escapeHtml(myPlace.voucher || '')}" placeholder="VD: Giảm 10% đơn từ 100k" ${canEditThisPlace ? '' : 'disabled'}>
             </div>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn btn-primary" id="own-save-btn" type="button">Lưu cập nhật quán</button>
-            ${!s.ownerUpgraded ? `<button class="btn btn-gold" id="own-buy-btn" type="button">${isFreeLaunchMode() ? 'Kích hoạt gói Chủ quán miễn phí (0đ)' : `Mở gói nâng cấp (${formatVND(s.config.ownerPlans[0].price)}/tháng)`}</button>` : ''}
-          </div>
+          ${canEditThisPlace
+            ? `<div style="display:flex;gap:8px;flex-wrap:wrap">
+                 <button class="btn btn-primary" id="own-save-btn" type="button">Lưu cập nhật quán</button>
+                 ${myPlace.status === 'pending' && !isAdmin ? `<button class="btn btn-danger-soft btn-sm" id="own-del-pending" type="button">Xóa bài chờ duyệt</button>` : ''}
+               </div>`
+            : ''}
         </div>
       </div>`;
 
@@ -3028,7 +2728,8 @@ function renderAccountView() {
       updateState((st) => { st.ownerPlaceId = e.target.value; });
       renderAccountView();
     });
-    body.querySelector('#own-save-btn')?.addEventListener('click', () => {
+    body.querySelector('#own-save-btn')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
       const reason = body.querySelector('#own-reason').value.trim();
       const phone = body.querySelector('#own-phone').value.trim();
       const o = parseTimeToHour(ownOpenEl.value);
@@ -3037,46 +2738,60 @@ function renderAccountView() {
       const parkingObj = PARKING_OPTIONS.find((pk) => pk.id === parkingId) || PARKING_OPTIONS[0];
       const voucher = body.querySelector('#own-voucher').value.trim();
       const selectedFt = Array.from(body.querySelectorAll('[data-own-ft].active')).map((b) => b.dataset.ownFt);
-      updateState((st) => {
-        const target = st.places.find((p) => p.id === myPlace.id);
-        if (target) {
-          target.reason = reason;
-          target.phone = phone;
-          target.parking = parkingObj.label;
-          if (o !== null && c !== null) {
-            target.openHour = o;
-            target.closeHour = c;
-            target.slots = inferMealSlotsFromHours(o, c);
-          }
-          if (parkingObj.hasCar && !target.tags.includes('do-o-to')) target.tags.push('do-o-to');
-          if (!parkingObj.hasCar) target.tags = target.tags.filter((t) => t !== 'do-o-to');
-          if (selectedFt.length) target.foodTypes = selectedFt;
-          if (st.ownerUpgraded) target.voucher = voucher;
+      const tags = [...(myPlace.tags || [])];
+      if (parkingObj.hasCar && !tags.includes('do-o-to')) tags.push('do-o-to');
+      const nextTags = parkingObj.hasCar ? tags : tags.filter((t) => t !== 'do-o-to');
+
+      btn.disabled = true;
+      btn.textContent = 'Đang lưu...';
+      try {
+        const updates = {
+          reason,
+          phone,
+          parking: parkingObj.label,
+          tags: nextTags,
+          voucher,
+        };
+        if (o !== null && c !== null) {
+          updates.openHour = o;
+          updates.closeHour = c;
+          updates.slots = inferMealSlotsFromHours(o, c);
         }
-        addAudit(`Chủ quán cập nhật "${myPlace.name}"`);
-      });
-      showToast('Đã lưu thông tin & tự xếp lại khung giờ!', 'success');
+        if (selectedFt.length) updates.foodTypes = selectedFt;
+        await updateCloudPlace(myPlace.id, updates);
+        showToast('Đã lưu cập nhật quán lên Firebase!', 'success');
+      } catch (err) {
+        showToast(err.message || 'Không lưu được thay đổi.', 'warn');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Lưu cập nhật quán';
+      }
     });
-    body.querySelector('#own-buy-btn')?.addEventListener('click', () => {
-      openVipCheckoutModal(s.config.ownerPlans[0], 'owner');
+    body.querySelector('#own-del-pending')?.addEventListener('click', async () => {
+      try {
+        await deleteCloudPlace(myPlace.id);
+        showToast('Đã xóa bài chờ duyệt.');
+      } catch (err) {
+        showToast(err.message || 'Không thể xóa bài.', 'warn');
+      }
     });
-  } else if (ui.accountTab === 'admin') {
+  } else if (ui.accountTab === 'admin' && isAdmin) {
     const approvedCount = s.places.filter((p) => p.status === 'approved').length;
     const pendingPlaces = s.places.filter((p) => p.status === 'pending');
+    const openReports = ui.cloudReports.filter((r) => r.status !== 'resolved');
 
     body.innerHTML = `
       <div class="stat-grid">
         <div class="stat-card"><div class="stat-num tabular">${approvedCount}</div><div class="stat-label">Quán đang hiển thị</div></div>
         <div class="stat-card"><div class="stat-num tabular">${pendingPlaces.length}</div><div class="stat-label">Bài chờ duyệt</div></div>
-        <div class="stat-card"><div class="stat-num tabular">${s.reports.length}</div><div class="stat-label">Báo sai thông tin</div></div>
-        <div class="stat-card"><div class="stat-num tabular">${s.areaRequests.length}</div><div class="stat-label">Đề xuất khu vực</div></div>
+        <div class="stat-card"><div class="stat-num tabular">${openReports.length}</div><div class="stat-label">Báo sai chờ xử lý</div></div>
+        <div class="stat-card"><div class="stat-num tabular">${ui.cloudAreaRequests.length}</div><div class="stat-label">Đề xuất khu vực</div></div>
       </div>
 
       <div class="subtabs">
         <button class="subtab ${ui.adminTab === 'pending' ? 'active' : ''}" data-adtab="pending" type="button">Duyệt bài (${pendingPlaces.length})</button>
-        <button class="subtab ${ui.adminTab === 'users' ? 'active' : ''}" data-adtab="users" type="button">TK Uy tín (Thổ địa)</button>
+        <button class="subtab ${ui.adminTab === 'users' ? 'active' : ''}" data-adtab="users" type="button">Người dùng (${ui.cloudUsers.length})</button>
         <button class="subtab ${ui.adminTab === 'config' ? 'active' : ''}" data-adtab="config" type="button">Cấu hình &amp; Sao lưu</button>
-        <button class="subtab ${ui.adminTab === 'logs' ? 'active' : ''}" data-adtab="logs" type="button">Nhật ký (${s.auditLog.length})</button>
       </div>
       <div id="admin-inner"></div>
     `;
@@ -3093,15 +2808,10 @@ function renderAccountView() {
       const pendingHtml = pendingPlaces.length
         ? `<div class="stack-list">${pendingPlaces
             .map((p) => {
-              const thumbs = p.coverImage
-                ? [
-                    { src: p.coverImage, label: 'Ảnh bìa' },
-                    ...(p.venueImage ? [{ src: p.venueImage, label: 'Ảnh quán' }] : []),
-                  ]
-                : (Array.isArray(p.images) && p.images.length ? p.images : [p.image]).map((src, i) => ({
-                    src,
-                    label: i === 0 ? 'Ảnh bìa' : 'Ảnh quán',
-                  }));
+              const thumbs = [
+                ...(p.coverImage ? [{ src: p.coverImage, label: 'Ảnh bìa' }] : []),
+                ...(p.venueImage ? [{ src: p.venueImage, label: 'Ảnh quán' }] : []),
+              ];
               const slotText = (p.slots || []).map((id) => MEAL_SLOTS.find((m) => m.id === id)?.label || id).join(', ');
               return `
             <div class="row-item" style="align-items:flex-start">
@@ -3119,98 +2829,123 @@ function renderAccountView() {
               </div>
               <div style="display:flex;gap:6px">
                 <button class="btn btn-jade btn-sm adm-approve" data-id="${p.id}" type="button">Duyệt đăng</button>
-                <button class="btn btn-danger-soft btn-sm adm-reject" data-id="${p.id}" type="button">Từ chối</button>
+                <button class="btn btn-danger-soft btn-sm adm-reject" data-id="${p.id}" type="button">Xóa</button>
               </div>
             </div>`;
             })
             .join('')}</div>`
         : `<div class="empty-state"><h3>Không còn bài chờ duyệt</h3><p>Tất cả đóng góp từ cộng đồng đã được xử lý gọn gàng.</p></div>`;
 
-      const reportHtml = s.reports.length
+      const reportHtml = ui.cloudReports.length
         ? `<h4 style="font-size:15px;font-weight:800;margin:18px 0 8px">Báo cáo cập nhật từ cộng đồng</h4>
-           <div class="stack-list">${s.reports.map((r) => `<div class="row-item"><div class="row-main"><div class="row-title">${escapeHtml(r.placeName)} — ${escapeHtml(r.type)}</div><div class="row-sub">${escapeHtml(r.note || 'Không có ghi chú')} · ${escapeHtml(r.by)}</div></div></div>`).join('')}</div>`
+           <div class="stack-list">${ui.cloudReports
+             .map(
+               (r) => `
+             <div class="row-item">
+               <div class="row-main">
+                 <div class="row-title">${escapeHtml(r.placeName)} — ${escapeHtml(r.type)} ${r.status === 'resolved' ? '<span class="badge badge-fresh">Đã xử lý</span>' : ''}</div>
+                 <div class="row-sub">${escapeHtml(r.note || 'Không có ghi chú')} · ${escapeHtml(r.by)}</div>
+               </div>
+               ${r.status !== 'resolved' ? `<button class="btn btn-secondary btn-sm adm-resolve-rep" data-id="${r.id}" type="button">Đã xử lý</button>` : ''}
+             </div>`
+             )
+             .join('')}</div>`
         : '';
 
-      const areaReqHtml = s.areaRequests.length
+      const areaReqHtml = ui.cloudAreaRequests.length
         ? `<h4 style="font-size:15px;font-weight:800;margin:18px 0 8px">Đề xuất mở rộng khu vực</h4>
-           <div class="stack-list">${s.areaRequests.map((a) => `<div class="row-item"><div class="row-main"><div class="row-title">${escapeHtml(a.area)}</div><div class="row-sub">Người đề xuất: ${escapeHtml(a.by)}</div></div></div>`).join('')}</div>`
+           <div class="stack-list">${ui.cloudAreaRequests.map((a) => `<div class="row-item"><div class="row-main"><div class="row-title">${escapeHtml(a.area)}</div><div class="row-sub">Người đề xuất: ${escapeHtml(a.by)}</div></div></div>`).join('')}</div>`
         : '';
 
       inner.innerHTML = pendingHtml + reportHtml + areaReqHtml;
 
       inner.querySelectorAll('.adm-approve').forEach((b) => {
-        b.addEventListener('click', () => {
-          updateState((st) => {
-            const p = st.places.find((x) => x.id === b.dataset.id);
-            if (p) {
-              p.status = 'approved';
-              p.verified = true;
-              addAudit(`Admin duyệt quán "${p.name}"`);
-            }
-          });
-          showToast('Đã duyệt và đưa quán lên bản đồ!', 'success');
-          refreshChrome();
-          renderAccountView();
+        b.addEventListener('click', async () => {
+          b.disabled = true;
+          try {
+            await approveCloudPlace(b.dataset.id, { verified: true });
+            showToast('Đã duyệt và đưa quán lên hệ thống!', 'success');
+          } catch (err) {
+            b.disabled = false;
+            showToast(err.message || 'Không duyệt được bài.', 'warn');
+          }
         });
       });
 
       inner.querySelectorAll('.adm-reject').forEach((b) => {
-        b.addEventListener('click', () => {
-          updateState((st) => {
-            const p = st.places.find((x) => x.id === b.dataset.id);
-            st.places = st.places.filter((x) => x.id !== b.dataset.id);
-            if (p) addAudit(`Admin từ chối bài "${p.name}"`);
-          });
-          showToast('Đã xóa bài chờ duyệt.');
-          refreshChrome();
-          renderAccountView();
+        b.addEventListener('click', async () => {
+          b.disabled = true;
+          try {
+            await deleteCloudPlace(b.dataset.id);
+            showToast('Đã xóa bài chờ duyệt.');
+          } catch (err) {
+            b.disabled = false;
+            showToast(err.message || 'Không xóa được bài.', 'warn');
+          }
+        });
+      });
+
+      inner.querySelectorAll('.adm-resolve-rep').forEach((b) => {
+        b.addEventListener('click', async () => {
+          b.disabled = true;
+          try {
+            await resolveCloudReport(b.dataset.id);
+            showToast('Đã đánh dấu xử lý xong!', 'success');
+          } catch (err) {
+            b.disabled = false;
+            showToast(err.message || 'Không thể cập nhật.', 'warn');
+          }
         });
       });
     } else if (ui.adminTab === 'users') {
       inner.innerHTML = `
-        <p style="font-size:13px;color:var(--ink-secondary);margin-bottom:10px">Admin có thể cấp hoặc thu hồi quyền <strong>Thổ địa (tài khoản uy tín)</strong> để cho phép đăng quán thẳng không chờ duyệt.</p>
-        <div class="stack-list">
-          ${s.users
-            .map(
-              (u) => `
-            <div class="row-item">
-              <div class="row-main">
-                <div class="row-title">${escapeHtml(u.name)} <span class="badge ${u.role === 'trusted' ? 'badge-fresh' : u.role === 'vip' ? 'badge-gold' : 'badge-neutral'}">${ROLE_DEFS[u.role]?.label || u.role}</span></div>
-                <div class="row-sub">${escapeHtml(u.email)} · ${u.contributions} đóng góp</div>
-              </div>
-              <button class="btn ${u.role === 'trusted' ? 'btn-danger-soft' : 'btn-jade'} btn-sm adm-toggle-trust" data-uid="${u.id}" type="button">
-                ${u.role === 'trusted' ? 'Gỡ quyền Thổ địa' : 'Chọn làm Thổ địa'}
-              </button>
+        <p style="font-size:13px;color:var(--ink-secondary);margin-bottom:10px">Admin có thể cấp hoặc thu hồi quyền <strong>Thổ địa (tài khoản uy tín)</strong> để đăng quán thẳng không chờ duyệt.</p>
+        ${ui.cloudUsers.length
+          ? `<div class="stack-list">
+              ${ui.cloudUsers
+                .map((u) => {
+                  const isSelfAdmin = u.role === 'admin';
+                  return `
+                <div class="row-item">
+                  <div class="row-main">
+                    <div class="row-title">${escapeHtml(u.name)} <span class="badge ${u.role === 'trusted' ? 'badge-fresh' : u.role === 'vip' ? 'badge-gold' : u.role === 'admin' ? 'badge-fav' : 'badge-neutral'}">${ROLE_DEFS[u.role]?.label || u.role}</span></div>
+                    <div class="row-sub">Tham gia ${formatDateVi(u.createdAt)}</div>
+                  </div>
+                  ${isSelfAdmin
+                    ? '<span class="badge badge-fav">Quản trị</span>'
+                    : `<button class="btn ${u.role === 'trusted' ? 'btn-danger-soft' : 'btn-jade'} btn-sm adm-toggle-trust" data-uid="${u.id}" data-cur="${u.role}" type="button">
+                        ${u.role === 'trusted' ? 'Gỡ quyền Thổ địa' : 'Chọn làm Thổ địa'}
+                      </button>`}
+                </div>`;
+                })
+                .join('')}
             </div>`
-            )
-            .join('')}
-        </div>`;
+          : '<div class="empty-state"><h3>Chưa có người dùng khác</h3><p>Khi thành viên đăng nhập Google, tên sẽ xuất hiện tại đây.</p></div>'}`;
+
       inner.querySelectorAll('.adm-toggle-trust').forEach((b) => {
-        b.addEventListener('click', () => {
-          updateState((st) => {
-            const u = st.users.find((x) => x.id === b.dataset.uid);
-            if (u) {
-              u.role = u.role === 'trusted' ? 'member' : 'trusted';
-              const acc = st.accounts.find((a) => a.id === u.id);
-              if (acc && acc.role !== 'admin') acc.role = u.role;
-              addAudit(`${u.role === 'trusted' ? 'Cấp' : 'Gỡ'} quyền Thổ địa cho ${u.name}`);
-            }
-          });
-          showToast('Đã cập nhật quyền Thổ địa!', 'success');
-          renderAccountView();
+        b.addEventListener('click', async () => {
+          b.disabled = true;
+          const nextRole = b.dataset.cur === 'trusted' ? 'member' : 'trusted';
+          try {
+            await updateCloudUserRole(b.dataset.uid, nextRole);
+            showToast(nextRole === 'trusted' ? 'Đã cấp quyền Thổ địa!' : 'Đã gỡ quyền Thổ địa.', 'success');
+          } catch (err) {
+            b.disabled = false;
+            showToast(err.message || 'Không cập nhật được quyền.', 'warn');
+          }
         });
       });
     } else if (ui.adminTab === 'config') {
       inner.innerHTML = `
         <div class="surface-card form-grid">
-          <h4 style="font-size:15.5px;font-weight:800">Cấu hình động (không cần sửa code)</h4>
+          <h4 style="font-size:15.5px;font-weight:800">Cấu hình hệ thống (đồng bộ trực tiếp Firebase)</h4>
           <div class="form-grid cols-2">
             <div class="field">
               <label for="cfg-days">Số ngày chống ngán (TK Thường)</label>
-              <input class="input tabular" id="cfg-days" type="number" min="1" max="30" value="${s.config.antiRepeatDaysDefault}">
+              <input class="input tabular" id="cfg-days" type="number" min="1" max="60" value="${s.config.antiRepeatDaysDefault}">
             </div>
             <div class="field">
-              <label for="cfg-vip-price">Giá VIP 1 tháng (đ)</label>
+              <label for="cfg-vip-price">Giá VIP 1 tháng dự kiến (đ)</label>
               <input class="input tabular" id="cfg-vip-price" type="number" step="1000" value="${s.config.vipPlans[0].price}">
             </div>
           </div>
@@ -3220,18 +2955,13 @@ function renderAccountView() {
             <button class="chip ${s.config.featureFlags.coupleMatch ? 'active' : ''}" id="flag-couple" type="button">Bật Chế độ Cặp đôi</button>
             <button class="chip ${s.config.featureFlags.ownerPortal ? 'active' : ''}" id="flag-owner" type="button">Bật Cổng Chủ quán</button>
           </div>
-          <button class="btn btn-primary" id="cfg-save-btn" type="button">Lưu cấu hình</button>
+          <button class="btn btn-primary" id="cfg-save-btn" type="button">Lưu cấu hình toàn hệ thống</button>
 
           <div class="divider"></div>
-          <h4 style="font-size:15.5px;font-weight:800">Sao lưu &amp; Đồng bộ dữ liệu (dễ lưu lên Google Drive)</h4>
-          <p style="font-size:13px;color:var(--ink-secondary)">Xuất toàn bộ quán ăn, cấu hình và lịch sử thay đổi thành 1 file <code>.json</code> để cất trên Google Drive hoặc khôi phục lại bất cứ lúc nào.</p>
+          <h4 style="font-size:15.5px;font-weight:800">Sao lưu dữ liệu (Google Drive)</h4>
+          <p style="font-size:13px;color:var(--ink-secondary)">Xuất toàn bộ quán ăn, bình luận và cấu hình hiện tại thành file <code>.json</code> để lưu trữ dự phòng trên Google Drive.</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn btn-secondary btn-sm" id="btn-export-json" type="button">Tải bản sao lưu (.json)</button>
-            <label class="btn btn-secondary btn-sm" style="cursor:pointer">
-              Nhập file sao lưu
-              <input type="file" id="input-import-json" accept="application/json" style="display:none">
-            </label>
-            <button class="btn btn-danger-soft btn-sm" id="btn-reset-demo" type="button">Đặt lại dữ liệu mẫu</button>
           </div>
         </div>`;
 
@@ -3240,22 +2970,33 @@ function renderAccountView() {
       inner.querySelector('#flag-couple')?.addEventListener('click', (e) => e.currentTarget.classList.toggle('active'));
       inner.querySelector('#flag-owner')?.addEventListener('click', (e) => e.currentTarget.classList.toggle('active'));
 
-      inner.querySelector('#cfg-save-btn')?.addEventListener('click', () => {
+      inner.querySelector('#cfg-save-btn')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
         const days = Math.max(1, Number(inner.querySelector('#cfg-days').value) || 7);
         const vipPrice = Math.max(0, Number(inner.querySelector('#cfg-vip-price').value) || 29000);
-        const freeLaunch = inner.querySelector('#flag-free-launch').classList.contains('active');
-        updateState((st) => {
-          st.config.antiRepeatDaysDefault = days;
-          st.config.vipPlans[0].price = vipPrice;
-          st.config.ownerPlans[0].price = vipPrice;
-          st.config.featureFlags.freeLaunchMode = freeLaunch;
-          st.config.featureFlags.swipeMode = inner.querySelector('#flag-swipe').classList.contains('active');
-          st.config.featureFlags.coupleMatch = inner.querySelector('#flag-couple').classList.contains('active');
-          st.config.featureFlags.ownerPortal = inner.querySelector('#flag-owner').classList.contains('active');
-          addAudit(`Cập nhật cấu hình: ${freeLaunch ? 'Mở Free VIP & Chủ quán' : 'Thu phí VIP'}, chống ngán ${days} ngày, giá dự kiến ${formatVND(vipPrice)}`);
-        });
-        showToast('Đã lưu cấu hình mới!', 'success');
-        renderAccountView();
+        const freeLaunchMode = inner.querySelector('#flag-free-launch').classList.contains('active');
+        const swipeMode = inner.querySelector('#flag-swipe').classList.contains('active');
+        const coupleMatch = inner.querySelector('#flag-couple').classList.contains('active');
+        const ownerPortal = inner.querySelector('#flag-owner').classList.contains('active');
+        btn.disabled = true;
+        btn.textContent = 'Đang lưu...';
+        try {
+          await saveCloudAppConfig({
+            freeLaunchMode,
+            antiRepeatDaysDefault: days,
+            vipMonthlyPrice: vipPrice,
+            swipeMode,
+            coupleMatch,
+            ownerPortal,
+            customFoodTypes: s.customFoodTypes || [],
+          });
+          showToast('Đã lưu cấu hình lên Firebase cho mọi người dùng!', 'success');
+        } catch (err) {
+          showToast(err.message || 'Không lưu được cấu hình.', 'warn');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Lưu cấu hình toàn hệ thống';
+        }
       });
 
       inner.querySelector('#btn-export-json')?.addEventListener('click', () => {
@@ -3267,34 +3008,6 @@ function renderAccountView() {
         URL.revokeObjectURL(a.href);
         showToast('Đã tải xuống file sao lưu JSON!', 'success');
       });
-
-      inner.querySelector('#input-import-json')?.addEventListener('change', (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          try {
-            importBackupJson(String(reader.result));
-            showToast('Đã khôi phục dữ liệu từ file sao lưu!', 'success');
-            renderAccountView();
-          } catch (err) {
-            showToast(err.message || 'File JSON không hợp lệ', 'warn');
-          }
-        };
-        reader.readAsText(file);
-      });
-
-      inner.querySelector('#btn-reset-demo')?.addEventListener('click', () => {
-        resetDemoData();
-        showToast('Đã khôi phục dữ liệu mẫu ban đầu.');
-        refreshChrome();
-        renderAccountView();
-      });
-    } else if (ui.adminTab === 'logs') {
-      inner.innerHTML = `
-        <div class="stack-list">
-          ${s.auditLog.map((l) => `<div class="row-item"><div class="row-main"><div class="row-title">${escapeHtml(l.action)}</div><div class="row-sub">${escapeHtml(l.actor)} · ${escapeHtml(l.time)}</div></div></div>`).join('')}
-        </div>`;
     }
   }
 }
@@ -3329,9 +3042,9 @@ function refreshChrome() {
   const label = document.getElementById('role-chip-label');
   if (s.currentRole === 'guest') {
     label.textContent = 'Đăng nhập';
-    chip.title = 'Đăng nhập hoặc đăng ký tài khoản';
+    chip.title = 'Đăng nhập Google';
   } else {
-    const shortName = s.currentUserName.trim().split(/\s+/).slice(-2).join(' ');
+    const shortName = String(s.currentUserName || '').trim().split(/\s+/).slice(-2).join(' ');
     label.textContent = `${shortName} · ${role.label}`;
     chip.title = 'Mở hồ sơ tài khoản';
   }
@@ -3346,16 +3059,34 @@ function refreshChrome() {
   }
 }
 
+let unsubPlaces = null;
+let unsubScoped = [];
+
+function clearScopedSubs() {
+  unsubScoped.forEach((fn) => {
+    try { fn(); } catch {}
+  });
+  unsubScoped = [];
+}
+
+function applyCloudPlaces(list) {
+  updateState((st) => {
+    st.places = list;
+  });
+  ui.cloudPlacesLoaded = true;
+  refreshChrome();
+  if (ui.view === 'pick' || ui.view === 'explore' || ui.view === 'account') {
+    renderActiveView();
+  }
+}
+
 function init() {
   document.querySelectorAll('[data-nav]').forEach((b) => {
     b.addEventListener('click', () => switchView(b.dataset.nav));
   });
   document.getElementById('btn-area-picker')?.addEventListener('click', openAreaModal);
   document.getElementById('btn-role-chip')?.addEventListener('click', () => {
-    if (getState().currentRole === 'guest') {
-      ui.authTab = 'login';
-      ui.authError = '';
-    }
+    ui.authError = '';
     switchView('account');
   });
   document.getElementById('modal-backdrop')?.addEventListener('click', (e) => {
@@ -3368,31 +3099,105 @@ function init() {
   refreshChrome();
   renderActiveView();
 
-  // Đồng bộ tài khoản Google qua Firebase Auth
+  // Cấu hình chung toàn hệ thống từ Firestore
+  try {
+    subscribeAppConfig((cfg) => {
+      updateState((st) => {
+        if (typeof cfg.freeLaunchMode === 'boolean') st.config.featureFlags.freeLaunchMode = cfg.freeLaunchMode;
+        if (typeof cfg.swipeMode === 'boolean') st.config.featureFlags.swipeMode = cfg.swipeMode;
+        if (typeof cfg.coupleMatch === 'boolean') st.config.featureFlags.coupleMatch = cfg.coupleMatch;
+        if (typeof cfg.ownerPortal === 'boolean') st.config.featureFlags.ownerPortal = cfg.ownerPortal;
+        if (Number.isFinite(cfg.antiRepeatDaysDefault)) st.config.antiRepeatDaysDefault = cfg.antiRepeatDaysDefault;
+        if (Number.isFinite(cfg.vipMonthlyPrice)) {
+          st.config.vipPlans[0].price = cfg.vipMonthlyPrice;
+          st.config.ownerPlans[0].price = cfg.vipMonthlyPrice;
+        }
+        if (Array.isArray(cfg.customFoodTypes)) st.customFoodTypes = cfg.customFoodTypes;
+      });
+      refreshChrome();
+      renderActiveView();
+    });
+  } catch (err) {
+    console.warn('Config sync skipped:', err);
+  }
+
+  // Danh sách quán đã duyệt công khai
+  try {
+    unsubPlaces = subscribeApprovedPlaces(
+      (list) => applyCloudPlaces(list),
+      () => { ui.cloudPlacesLoaded = true; renderActiveView(); }
+    );
+  } catch {
+    ui.cloudPlacesLoaded = true;
+  }
+
+  // Đồng bộ tài khoản Google & lắng nghe dữ liệu theo vai trò
   try {
     watchFirebaseAuth(async (user) => {
+      clearScopedSubs();
       if (user) {
         const profile = await syncFirebaseUserProfile(user);
+        const isAdmin = isFirebaseAdminUser(user);
         updateState((st) => {
           if (st.currentUserId && st.currentUserId !== user.uid) {
             saveActiveUserPersonalData(st);
           }
           st.currentUserId = user.uid;
-          st.currentRole = profile?.role || (isFirebaseAdminUser(user) ? 'admin' : 'member');
+          st.currentRole = isAdmin ? 'admin' : (profile?.role || 'member');
           st.currentUserName = profile?.displayName || user.displayName || 'Thành viên';
           st.authProvider = 'firebase';
           st.photoURL = profile?.photoURL || user.photoURL || '';
+          st.ownerUpgraded = Boolean(profile?.ownerUpgraded);
           loadUserPersonalData(st, user.uid);
         });
+
+        if (isAdmin) {
+          unsubPlaces?.();
+          unsubPlaces = subscribeAllPlacesForAdmin(
+            (list) => applyCloudPlaces(list),
+            () => { ui.cloudPlacesLoaded = true; renderActiveView(); }
+          );
+          unsubScoped.push(
+            subscribeAllUsersForAdmin((list) => {
+              ui.cloudUsers = list;
+              if (ui.view === 'account' && ui.accountTab === 'admin' && ui.adminTab === 'users') renderAccountView();
+            }),
+            subscribeReportsForAdmin((list) => {
+              ui.cloudReports = list;
+              if (ui.view === 'account' && ui.accountTab === 'admin') renderAccountView();
+            }),
+            subscribeAreaRequestsForAdmin((list) => {
+              ui.cloudAreaRequests = list;
+              if (ui.view === 'account' && ui.accountTab === 'admin') renderAccountView();
+            })
+          );
+        } else {
+          unsubScoped.push(
+            subscribeMySubmittedPlaces(user.uid, (mine) => {
+              const approvedIds = new Set(mine.map((m) => m.id));
+              const others = getState().places.filter((p) => !approvedIds.has(p.id) && p.status === 'approved');
+              applyCloudPlaces([...mine, ...others].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)));
+            })
+          );
+        }
         refreshChrome();
         renderActiveView();
         if (ui.openDetailPlaceId) {
           const panel = document.getElementById('detail-reviews-panel');
           if (panel) renderDetailReviewsSection(panel, ui.openDetailPlaceId);
         }
-      } else if (getState().authProvider === 'firebase') {
-        logoutAccount();
-        updateState((st) => { st.authProvider = null; st.photoURL = ''; });
+      } else {
+        ui.cloudUsers = [];
+        ui.cloudReports = [];
+        ui.cloudAreaRequests = [];
+        if (getState().authProvider === 'firebase') {
+          clearLocalSession();
+        }
+        unsubPlaces?.();
+        unsubPlaces = subscribeApprovedPlaces(
+          (list) => applyCloudPlaces(list),
+          () => { ui.cloudPlacesLoaded = true; renderActiveView(); }
+        );
         refreshChrome();
         renderActiveView();
         if (ui.openDetailPlaceId) {

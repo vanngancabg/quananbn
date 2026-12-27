@@ -16,6 +16,7 @@ import {
   updateDoc,
   deleteDoc,
   query,
+  where,
   orderBy,
   limit,
   onSnapshot,
@@ -60,18 +61,11 @@ export function handleFirestoreError(error, operationType, path) {
     path,
     authInfo: {
       userId: u?.uid || null,
-      email: u?.email || null,
       emailVerified: u?.emailVerified ?? null,
-      isAnonymous: u?.isAnonymous ?? null,
-      tenantId: u?.tenantId || null,
-      providerInfo: (u?.providerData || []).map((p) => ({
-        providerId: p.providerId,
-        email: p.email,
-      })),
     },
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
-  return new Error(JSON.stringify(errInfo));
+  return new Error(error instanceof Error ? error.message : String(error));
 }
 
 export function isFirebaseAdminUser(user = auth.currentUser) {
@@ -101,7 +95,6 @@ export function normalizeLocalhostUrl() {
 }
 
 export async function signInWithGoogle() {
-  // Firebase Auth pre-authorizes `localhost`, not `127.0.0.1`.
   if (typeof window !== 'undefined' && window.location.hostname === '127.0.0.1') {
     const nextUrl = normalizeLocalhostUrl();
     if (nextUrl) window.location.replace(nextUrl);
@@ -138,19 +131,56 @@ export function watchFirebaseAuth(callback) {
   return onAuthStateChanged(auth, callback);
 }
 
-function sanitizePhotoUrl(url = '') {
+function sanitizeHttpsUrl(url = '', maxLen = 500) {
   const s = String(url || '').trim();
-  if (!s || s.length > 500) return '';
-  return /^https?:\/\//i.test(s) ? s : '';
+  if (!s || s.length > maxLen) return '';
+  return /^https:\/\//i.test(s) ? s : '';
 }
 
+function sanitizePlaceImage(val = '') {
+  const s = String(val || '').trim();
+  if (!s || s.length > 420000) return '';
+  if (/^https:\/\//i.test(s) || /^data:image\/(jpeg|jpg|webp);base64,/i.test(s)) {
+    return s;
+  }
+  return '';
+}
+
+function sanitizeLocation(loc = {}) {
+  const out = {};
+  const latRaw = loc?.lat;
+  const lngRaw = loc?.lng;
+  if (latRaw !== null && latRaw !== undefined && String(latRaw).trim() !== '' && Number.isFinite(Number(latRaw)) && Math.abs(Number(latRaw)) <= 90) {
+    out.lat = Number(latRaw);
+  }
+  if (lngRaw !== null && lngRaw !== undefined && String(lngRaw).trim() !== '' && Number.isFinite(Number(lngRaw)) && Math.abs(Number(lngRaw)) <= 180) {
+    out.lng = Number(lngRaw);
+  }
+  const url = sanitizeHttpsUrl(loc?.mapsUrl || '', 1000);
+  if (url) out.mapsUrl = url;
+  if (loc?.source) out.source = String(loc.source).slice(0, 40);
+  return out;
+}
+
+
+function safeDisplayName(val) {
+  return (String(val ?? '').trim() || 'Thành viên').slice(0, 80);
+}
+
+function toMs(ts) {
+  if (ts?.toMillis) return ts.toMillis();
+  const n = Number(ts);
+  return Number.isFinite(n) && n > 0 ? n : Date.now();
+}
+
+/* ==================== USERS ==================== */
 export async function syncFirebaseUserProfile(user) {
   if (!user) return null;
   const userRef = doc(db, 'users', user.uid);
   const path = `users/${user.uid}`;
   const admin = isFirebaseAdminUser(user);
-  const displayName = String(user.displayName || 'Thành viên').trim().slice(0, 80);
-  const photoURL = sanitizePhotoUrl(user.photoURL);
+  const displayName = safeDisplayName(user.displayName);
+  const photoURL = sanitizeHttpsUrl(user.photoURL);
 
   try {
     const snap = await getDoc(userRef);
@@ -161,9 +191,10 @@ export async function syncFirebaseUserProfile(user) {
         displayName,
         photoURL,
         role,
+        ownerUpgraded: false,
         createdAt: serverTimestamp(),
       });
-      return { uid: user.uid, displayName, photoURL, role };
+      return { uid: user.uid, displayName, photoURL, role, ownerUpgraded: false };
     }
     const existing = snap.data() || {};
     const role = admin ? 'admin' : (existing.role || 'member');
@@ -172,6 +203,7 @@ export async function syncFirebaseUserProfile(user) {
       displayName: existing.displayName || displayName,
       photoURL: existing.photoURL || photoURL,
       role,
+      ownerUpgraded: Boolean(existing.ownerUpgraded),
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
@@ -180,21 +212,274 @@ export async function syncFirebaseUserProfile(user) {
       displayName,
       photoURL,
       role: admin ? 'admin' : 'member',
+      ownerUpgraded: false,
     };
   }
 }
 
+export async function updateCloudMyProfile({ displayName }) {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Vui lòng đăng nhập bằng Google.');
+  const cleanName = String(displayName || '').trim().slice(0, 80);
+  if (cleanName.length < 2) throw new Error('Tên hiển thị cần ít nhất 2 ký tự.');
+  try {
+    await updateDoc(doc(db, 'users', user.uid), {
+      displayName: cleanName,
+      updatedAt: serverTimestamp(),
+    });
+    return cleanName;
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`);
+  }
+}
+
+export async function setCloudOwnerUpgraded(value = true) {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Vui lòng đăng nhập bằng Google.');
+  try {
+    await updateDoc(doc(db, 'users', user.uid), {
+      ownerUpgraded: Boolean(value),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`);
+  }
+}
+
+export function subscribeAllUsersForAdmin(onUpdate, onError) {
+  const q = query(collection(db, 'users'), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => {
+        const data = d.data() || {};
+        return {
+          id: d.id,
+          uid: data.uid || d.id,
+          name: data.displayName || 'Thành viên',
+          photoURL: data.photoURL || '',
+          role: data.role || 'member',
+          ownerUpgraded: Boolean(data.ownerUpgraded),
+          createdAt: toMs(data.createdAt),
+        };
+      });
+      list.sort((a, b) => b.createdAt - a.createdAt);
+      onUpdate(list);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, 'users');
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function updateCloudUserRole(userId, newRole) {
+  if (!['member', 'trusted', 'vip', 'owner', 'admin'].includes(newRole)) {
+    throw new Error('Vai trò không hợp lệ.');
+  }
+  try {
+    await updateDoc(doc(db, 'users', userId), {
+      role: newRole,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.UPDATE, `users/${userId}`);
+  }
+}
+
+/* ==================== PLACES ==================== */
+function mapPlaceDoc(d) {
+  const data = d.data() || {};
+  const coverImage = data.coverImage || '';
+  const venueImage = data.venueImage || '';
+  return {
+    id: d.id,
+    name: data.name || '',
+    areaId: data.areaId || 'bg-ward-bac-giang',
+    venueType: data.venueType === 'drink' ? 'drink' : 'food',
+    street: data.street || '',
+    address: data.address || '',
+    phone: data.phone || '',
+    cuisine: data.cuisine || '',
+    foodTypes: Array.isArray(data.foodTypes) ? data.foodTypes : [],
+    slots: Array.isArray(data.slots) ? data.slots : ['sang'],
+    openHour: Number(data.openHour) || 0,
+    closeHour: Number(data.closeHour) || 0,
+    priceMin: Number(data.priceMin) || 0,
+    priceMax: Number(data.priceMax) || 0,
+    priceTier: ['low', 'mid', 'high'].includes(data.priceTier) ? data.priceTier : 'mid',
+    distanceKm: Number(data.distanceKm) || 1,
+    parking: data.parking || '',
+    tags: Array.isArray(data.tags) ? data.tags : [],
+    reason: data.reason || '',
+    voucher: data.voucher || '',
+    coverImage,
+    venueImage,
+    image: coverImage,
+    images: venueImage ? [coverImage, venueImage] : coverImage ? [coverImage] : [],
+    location: data.location || {},
+    verified: Boolean(data.verified),
+    status: data.status === 'approved' ? 'approved' : 'pending',
+    submittedBy: data.submittedBy || 'Cộng đồng',
+    submittedByUid: data.submittedByUid || '',
+    ownerUid: data.ownerUid || '',
+    createdAt: toMs(data.createdAt),
+    updatedAt: data.updatedAt ? toMs(data.updatedAt) : null,
+    stats: { views: 0, goClicks: 0, returnYes: 0, returnMaybe: 0, returnNo: 0 },
+    source: 'cloud',
+  };
+}
+
+export function subscribeApprovedPlaces(onUpdate, onError) {
+  const q = query(
+    collection(db, 'places'),
+    where('status', '==', 'approved'),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map(mapPlaceDoc).sort((a, b) => b.createdAt - a.createdAt);
+      onUpdate(list);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, 'places');
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeAllPlacesForAdmin(onUpdate, onError) {
+  const q = query(collection(db, 'places'), limit(250));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map(mapPlaceDoc).sort((a, b) => b.createdAt - a.createdAt);
+      onUpdate(list);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, 'places');
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeMySubmittedPlaces(uid, onUpdate, onError) {
+  const q = query(
+    collection(db, 'places'),
+    where('submittedByUid', '==', uid),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map(mapPlaceDoc).sort((a, b) => b.createdAt - a.createdAt);
+      onUpdate(list);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, 'places');
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function createCloudPlace(input, { status = 'pending', submittedBy = 'Thành viên' } = {}) {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Vui lòng đăng nhập bằng Google để đóng góp quán.');
+  const coverImage = sanitizePlaceImage(input.coverImage);
+  if (!coverImage) throw new Error('Ảnh bìa không hợp lệ hoặc quá dung lượng.');
+  const venueImage = sanitizePlaceImage(input.venueImage || '');
+
+  const payload = {
+    name: String(input.name || '').trim().slice(0, 120),
+    areaId: String(input.areaId || 'bg-ward-bac-giang').slice(0, 80),
+    venueType: input.venueType === 'drink' ? 'drink' : 'food',
+    street: String(input.street || '').trim().slice(0, 100),
+    address: String(input.address || '').trim().slice(0, 250),
+    phone: String(input.phone || '').trim().slice(0, 30),
+    cuisine: String(input.cuisine || '').trim().slice(0, 160),
+    foodTypes: (Array.isArray(input.foodTypes) ? input.foodTypes : []).slice(0, 15).map((x) => String(x).slice(0, 40)),
+    slots: (Array.isArray(input.slots) ? input.slots : ['sang']).slice(0, 5),
+    openHour: Math.max(0, Math.min(24, Number(input.openHour) || 0)),
+    closeHour: Math.max(0, Math.min(24, Number(input.closeHour) || 0)),
+    priceMin: Math.max(0, Math.min(10000000, Math.round(Number(input.priceMin) || 0))),
+    priceMax: Math.max(
+      Math.max(0, Math.min(10000000, Math.round(Number(input.priceMin) || 0))),
+      Math.min(10000000, Math.round(Number(input.priceMax) || 0))
+    ),
+    priceTier: ['low', 'mid', 'high'].includes(input.priceTier) ? input.priceTier : 'mid',
+    distanceKm: Math.max(0, Math.min(100, Number.isFinite(Number(input.distanceKm)) ? Number(input.distanceKm) : 1)),
+    parking: String(input.parking || '').trim().slice(0, 120),
+    tags: (Array.isArray(input.tags) ? input.tags : []).slice(0, 15).map((x) => String(x).slice(0, 40)),
+    reason: String(input.reason || '').trim().slice(0, 500),
+    voucher: String(input.voucher || '').trim().slice(0, 200),
+    coverImage,
+    venueImage,
+    location: sanitizeLocation(input.location || {}),
+    verified: isFirebaseAdminUser(user) ? Boolean(input.verified) : false,
+    status: status === 'approved' ? 'approved' : 'pending',
+    submittedBy: safeDisplayName(submittedBy || user.displayName),
+    submittedByUid: user.uid,
+    ownerUid: isFirebaseAdminUser(user) ? String(input.ownerUid || '').slice(0, 128) : '',
+    createdAt: serverTimestamp(),
+  };
+
+  try {
+    const ref = await addDoc(collection(db, 'places'), payload);
+    return ref.id;
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.CREATE, 'places');
+  }
+}
+
+export async function updateCloudPlace(placeId, updates) {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Vui lòng đăng nhập bằng Google.');
+  const allowed = {};
+  if ('name' in updates) allowed.name = String(updates.name || '').trim().slice(0, 120);
+  if ('street' in updates) allowed.street = String(updates.street || '').trim().slice(0, 100);
+  if ('address' in updates) allowed.address = String(updates.address || '').trim().slice(0, 250);
+  if ('phone' in updates) allowed.phone = String(updates.phone || '').trim().slice(0, 30);
+  if ('cuisine' in updates) allowed.cuisine = String(updates.cuisine || '').trim().slice(0, 160);
+  if ('foodTypes' in updates) allowed.foodTypes = (Array.isArray(updates.foodTypes) ? updates.foodTypes : []).slice(0, 15).map((x) => String(x).slice(0, 40));
+  if ('slots' in updates) allowed.slots = (Array.isArray(updates.slots) ? updates.slots : []).filter((x) => ['sang', 'trua', 'chieu', 'toi', 'dem'].includes(x)).slice(0, 5);
+  if ('openHour' in updates) allowed.openHour = Math.max(0, Math.min(24, Number(updates.openHour) || 0));
+  if ('closeHour' in updates) allowed.closeHour = Math.max(0, Math.min(24, Number(updates.closeHour) || 0));
+  if ('parking' in updates) allowed.parking = String(updates.parking || '').trim().slice(0, 120);
+  if ('tags' in updates) allowed.tags = (Array.isArray(updates.tags) ? updates.tags : []).slice(0, 15).map((x) => String(x).slice(0, 40));
+  if ('reason' in updates) allowed.reason = String(updates.reason || '').trim().slice(0, 500);
+  if ('voucher' in updates) allowed.voucher = String(updates.voucher || '').trim().slice(0, 200);
+  if (isFirebaseAdminUser(user)) {
+    if ('status' in updates) allowed.status = updates.status === 'approved' ? 'approved' : 'pending';
+    if ('verified' in updates) allowed.verified = Boolean(updates.verified);
+    if ('ownerUid' in updates) allowed.ownerUid = String(updates.ownerUid || '').slice(0, 128);
+  }
+  allowed.updatedAt = serverTimestamp();
+
+  try {
+    await updateDoc(doc(db, 'places', placeId), allowed);
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.UPDATE, `places/${placeId}`);
+  }
+}
+
+export async function approveCloudPlace(placeId, { verified = true } = {}) {
+  return updateCloudPlace(placeId, { status: 'approved', verified });
+}
+
+export async function deleteCloudPlace(placeId) {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Vui lòng đăng nhập bằng Google.');
+  try {
+    await deleteDoc(doc(db, 'places', placeId));
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.DELETE, `places/${placeId}`);
+  }
+}
+
+/* ==================== REVIEWS ==================== */
 function mapReviewDoc(d) {
   const data = d.data() || {};
-  const createdMs = data.createdAt?.toMillis
-    ? data.createdAt.toMillis()
-    : Number(data.createdAt) || Date.now();
-  const updatedMs = data.updatedAt?.toMillis
-    ? data.updatedAt.toMillis()
-    : data.updatedAt
-      ? Number(data.updatedAt) || null
-      : null;
-
   return {
     id: d.id,
     placeId: data.placeId || '',
@@ -209,8 +494,8 @@ function mapReviewDoc(d) {
     willReturn: data.willReturn || '',
     priceFeel: data.priceFeel || '',
     parkingFeel: data.parkingFeel || '',
-    at: createdMs,
-    updatedAt: updatedMs,
+    at: toMs(data.createdAt),
+    updatedAt: data.updatedAt ? toMs(data.updatedAt) : null,
     source: 'cloud',
   };
 }
@@ -224,8 +509,7 @@ export function subscribeAllReviews(onUpdate, onError) {
   return onSnapshot(
     q,
     (snap) => {
-      const list = snap.docs.map(mapReviewDoc);
-      onUpdate(list);
+      onUpdate(snap.docs.map(mapReviewDoc));
     },
     (err) => {
       handleFirestoreError(err, OperationType.LIST, 'reviews');
@@ -242,18 +526,16 @@ export async function createCloudReview({
   willReturn = '',
   priceFeel = '',
   parkingFeel = '',
-  authorRole = 'member',
 }) {
   const user = auth.currentUser;
   if (!user) throw new Error('Vui lòng đăng nhập bằng Google để gửi bình luận.');
-  const cleanRole = isFirebaseAdminUser(user) ? 'admin' : 'member';
   const payload = {
     placeId: String(placeId || '').slice(0, 80),
     placeName: String(placeName || '').slice(0, 160),
     userId: user.uid,
-    authorName: String(user.displayName || 'Thành viên').trim().slice(0, 80),
-    authorPhoto: sanitizePhotoUrl(user.photoURL),
-    authorRole: cleanRole || authorRole,
+    authorName: safeDisplayName(user.displayName),
+    authorPhoto: sanitizeHttpsUrl(user.photoURL),
+    authorRole: isFirebaseAdminUser(user) ? 'admin' : 'member',
     rating: Math.max(0, Math.min(5, Math.round(Number(rating) || 0))),
     comment: String(comment || '').trim().slice(0, 400),
     willReturn: ['yes', 'maybe', 'no'].includes(willReturn) ? willReturn : '',
@@ -272,7 +554,6 @@ export async function createCloudReview({
 export async function updateCloudReview(reviewId, { rating, comment, willReturn }) {
   const user = auth.currentUser;
   if (!user) throw new Error('Vui lòng đăng nhập bằng Google để sửa bình luận.');
-  const path = `reviews/${reviewId}`;
   try {
     await updateDoc(doc(db, 'reviews', reviewId), {
       rating: Math.max(0, Math.min(5, Math.round(Number(rating) || 0))),
@@ -281,17 +562,137 @@ export async function updateCloudReview(reviewId, { rating, comment, willReturn 
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    throw handleFirestoreError(err, OperationType.UPDATE, path);
+    throw handleFirestoreError(err, OperationType.UPDATE, `reviews/${reviewId}`);
   }
 }
 
 export async function deleteCloudReview(reviewId) {
   const user = auth.currentUser;
   if (!user) throw new Error('Vui lòng đăng nhập bằng Google để xóa bình luận.');
-  const path = `reviews/${reviewId}`;
   try {
     await deleteDoc(doc(db, 'reviews', reviewId));
   } catch (err) {
-    throw handleFirestoreError(err, OperationType.DELETE, path);
+    throw handleFirestoreError(err, OperationType.DELETE, `reviews/${reviewId}`);
+  }
+}
+
+/* ==================== REPORTS & AREA REQUESTS ==================== */
+export async function createCloudReport({ placeId, placeName, type, note }) {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Vui lòng đăng nhập bằng Google để báo sai thông tin.');
+  try {
+    await addDoc(collection(db, 'reports'), {
+      placeId: String(placeId || '').slice(0, 80),
+      placeName: String(placeName || '').slice(0, 120),
+      type: String(type || '').slice(0, 100),
+      note: String(note || '').trim().slice(0, 500),
+      userId: user.uid,
+      by: safeDisplayName(user.displayName),
+      status: 'open',
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.CREATE, 'reports');
+  }
+}
+
+export function subscribeReportsForAdmin(onUpdate, onError) {
+  const q = query(collection(db, 'reports'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => {
+          const data = d.data() || {};
+          return { id: d.id, ...data, createdAt: toMs(data.createdAt) };
+        })
+        .sort((a, b) => b.createdAt - a.createdAt);
+      onUpdate(list);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, 'reports');
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function resolveCloudReport(reportId) {
+  try {
+    await updateDoc(doc(db, 'reports', reportId), {
+      status: 'resolved',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.UPDATE, `reports/${reportId}`);
+  }
+}
+
+export async function createCloudAreaRequest(area) {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Vui lòng đăng nhập bằng Google để đề xuất khu vực.');
+  try {
+    await addDoc(collection(db, 'areaRequests'), {
+      area: String(area || '').trim().slice(0, 160),
+      userId: user.uid,
+      by: safeDisplayName(user.displayName),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.CREATE, 'areaRequests');
+  }
+}
+
+export function subscribeAreaRequestsForAdmin(onUpdate, onError) {
+  const q = query(collection(db, 'areaRequests'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => {
+          const data = d.data() || {};
+          return { id: d.id, ...data, createdAt: toMs(data.createdAt) };
+        })
+        .sort((a, b) => b.createdAt - a.createdAt);
+      onUpdate(list);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, 'areaRequests');
+      if (onError) onError(err);
+    }
+  );
+}
+
+/* ==================== APP CONFIG ==================== */
+export function subscribeAppConfig(onUpdate) {
+  return onSnapshot(
+    doc(db, 'config', 'app'),
+    (snap) => {
+      if (snap.exists()) onUpdate(snap.data() || {});
+    },
+    () => {
+      // Dùng cấu hình mặc định nếu chưa có doc config/app
+    }
+  );
+}
+
+export async function saveCloudAppConfig(cfg) {
+  const user = auth.currentUser;
+  if (!user || !isFirebaseAdminUser(user)) {
+    throw new Error('Chỉ Admin mới có quyền lưu cấu hình hệ thống.');
+  }
+  const payload = {
+    freeLaunchMode: Boolean(cfg.freeLaunchMode),
+    antiRepeatDaysDefault: Math.max(1, Math.min(60, Math.round(Number(cfg.antiRepeatDaysDefault) || 7))),
+    vipMonthlyPrice: Math.max(0, Math.min(5000000, Math.round(cfg.vipMonthlyPrice !== '' && cfg.vipMonthlyPrice !== null && cfg.vipMonthlyPrice !== undefined && Number.isFinite(Number(cfg.vipMonthlyPrice)) ? Number(cfg.vipMonthlyPrice) : 29000))),
+    swipeMode: Boolean(cfg.swipeMode),
+    coupleMatch: Boolean(cfg.coupleMatch),
+    ownerPortal: Boolean(cfg.ownerPortal),
+    customFoodTypes: Array.isArray(cfg.customFoodTypes) ? cfg.customFoodTypes.slice(0, 60) : [],
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'config', 'app'), payload, { merge: true });
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.WRITE, 'config/app');
   }
 }

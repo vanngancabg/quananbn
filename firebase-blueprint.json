@@ -1,17 +1,73 @@
 {
   "entities": {
-    "Review": {
-      "title": "Review",
-      "description": "Đánh giá và bình luận công khai của người dùng có tài khoản cho một quán ăn/uống.",
+    "Place": {
+      "title": "Place",
+      "description": "Quán ăn / quán nước thật do cộng đồng đóng góp và Admin/Thổ địa duyệt.",
       "type": "object",
       "properties": {
-        "placeId": { "type": "string", "description": "ID quán (bất biến)" },
-        "placeName": { "type": "string", "description": "Tên quán tại thời điểm đánh giá" },
-        "userId": { "type": "string", "description": "Firebase Auth UID của tác giả (bất biến)" },
-        "authorName": { "type": "string", "description": "Tên hiển thị công khai" },
-        "authorPhoto": { "type": "string", "description": "Ảnh đại diện HTTPS (tùy chọn)" },
+        "name": { "type": "string", "maxLength": 120 },
+        "areaId": { "type": "string", "maxLength": 80 },
+        "venueType": { "type": "string", "enum": ["food", "drink"] },
+        "street": { "type": "string", "maxLength": 100 },
+        "address": { "type": "string", "maxLength": 250 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "cuisine": { "type": "string", "maxLength": 160 },
+        "foodTypes": { "type": "array", "items": { "type": "string" }, "maxItems": 15 },
+        "slots": { "type": "array", "items": { "type": "string" }, "maxItems": 5 },
+        "openHour": { "type": "number", "minimum": 0, "maximum": 24 },
+        "closeHour": { "type": "number", "minimum": 0, "maximum": 24 },
+        "priceMin": { "type": "number", "minimum": 0, "maximum": 10000000 },
+        "priceMax": { "type": "number", "minimum": 0, "maximum": 10000000 },
+        "priceTier": { "type": "string", "enum": ["low", "mid", "high"] },
+        "distanceKm": { "type": "number", "minimum": 0, "maximum": 100 },
+        "parking": { "type": "string", "maxLength": 120 },
+        "tags": { "type": "array", "items": { "type": "string" }, "maxItems": 15 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "voucher": { "type": "string", "maxLength": 200 },
+        "coverImage": { "type": "string", "maxLength": 420000 },
+        "venueImage": { "type": "string", "maxLength": 420000 },
+        "location": { "type": "object" },
+        "verified": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["approved", "pending"] },
+        "submittedBy": { "type": "string", "maxLength": 80 },
+        "submittedByUid": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "areaId",
+        "venueType",
+        "address",
+        "cuisine",
+        "foodTypes",
+        "slots",
+        "openHour",
+        "closeHour",
+        "priceMin",
+        "priceMax",
+        "priceTier",
+        "coverImage",
+        "verified",
+        "status",
+        "submittedBy",
+        "submittedByUid",
+        "createdAt"
+      ]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Đánh giá và bình luận công khai của người dùng có tài khoản Google cho một quán.",
+      "type": "object",
+      "properties": {
+        "placeId": { "type": "string" },
+        "placeName": { "type": "string" },
+        "userId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorPhoto": { "type": "string" },
         "authorRole": { "type": "string", "enum": ["member", "trusted", "vip", "owner", "admin"] },
-        "rating": { "type": "number", "minimum": 0, "maximum": 5 },
+        "rating": { "type": "integer", "minimum": 0, "maximum": 5 },
         "comment": { "type": "string", "maxLength": 400 },
         "willReturn": { "type": "string", "enum": ["", "yes", "maybe", "no"] },
         "priceFeel": { "type": "string", "enum": ["", "dung-gia", "hoi-re", "tang-gia"] },
@@ -23,30 +79,44 @@
     },
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Hồ sơ người dùng không chứa thông tin nhạy cảm (email/SĐT).",
+      "description": "Hồ sơ vai trò tài khoản Google (không lưu email/SĐT công khai).",
       "type": "object",
       "properties": {
         "uid": { "type": "string" },
         "displayName": { "type": "string", "maxLength": 80 },
         "photoURL": { "type": "string", "maxLength": 500 },
         "role": { "type": "string", "enum": ["member", "trusted", "vip", "owner", "admin"] },
+        "ownerUpgraded": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "role", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Báo cáo sai thông tin quán từ cộng đồng gửi Admin.",
+      "type": "object"
+    },
+    "AreaRequest": {
+      "title": "AreaRequest",
+      "description": "Đề xuất mở rộng khu vực mới từ cộng đồng.",
+      "type": "object"
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Cấu hình chung toàn hệ thống (Free Launch Mode, giá VIP dự kiến, cờ tính năng, loại món tự thêm).",
+      "type": "object"
     }
   },
   "auth": {
     "providers": ["google.com"]
   },
   "firestore": {
-    "/reviews/{reviewId}": {
-      "schema": { "$ref": "#/entities/Review" },
-      "description": "Danh sách bình luận & đánh giá cộng đồng (đọc công khai, ghi/sửa/xóa qua Firebase Auth)."
-    },
-    "/users/{userId}": {
-      "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Hồ sơ vai trò tài khoản (riêng tư theo UID hoặc Admin)."
-    }
+    "/places/{placeId}": { "schema": { "$ref": "#/entities/Place" } },
+    "/reviews/{reviewId}": { "schema": { "$ref": "#/entities/Review" } },
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" } },
+    "/reports/{reportId}": { "schema": { "$ref": "#/entities/Report" } },
+    "/areaRequests/{reqId}": { "schema": { "$ref": "#/entities/AreaRequest" } },
+    "/config/app": { "schema": { "$ref": "#/entities/AppConfig" } }
   }
 }

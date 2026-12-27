@@ -1,41 +1,23 @@
 rules_version = '2';
 
-// Assumed Data Model:
-// Collection reviews (ID: auto-generated) ->
-//   placeId: string (required, immutable, 1..80)
-//   placeName: string (required, 1..160)
-//   userId: string (required, immutable, equals request.auth.uid on create)
-//   authorName: string (required, 1..80)
-//   authorPhoto: string (optional, 0..500, https/http or empty)
-//   authorRole: string (required, immutable for non-admin, 'member'|'trusted'|'vip'|'owner'|'admin')
-//   rating: number (required, 0..5; 0 = quick 3-question survey without stars)
-//   comment: string (required, 0..400)
-//   willReturn: string (optional, ''|'yes'|'maybe'|'no')
-//   priceFeel: string (optional, ''|'dung-gia'|'hoi-re'|'tang-gia')
-//   parkingFeel: string (optional, ''|'de-do'|'hoi-chat'|'dong-gio-cao')
-//   createdAt: timestamp (required, immutable)
-//   updatedAt: timestamp (optional)
-//
-// Collection users (ID: Firebase Auth UID) ->
-//   uid: string (required, immutable, equals userId)
-//   displayName: string (required, 1..80)
-//   photoURL: string (optional, 0..500, https/http or empty)
-//   role: string (required, 'member' on create unless admin, immutable for non-admin)
-//   createdAt: timestamp (required, immutable)
-//   updatedAt: timestamp (optional)
+// Assumed Data Model (Production - Ăn gì hôm nay):
+// - places/{placeId}: approved readable publicly; pending readable by submitter & Admin.
+//   Created by signed-in users (status 'pending', verified false) or trusted/Admin (can approve directly).
+//   Updated by Admin, or by owner/submitter on non-privilege fields only.
+//   Deleted by Admin, or by submitter while still 'pending'.
+// - reviews/{reviewId}: public community reviews (NO email/phone/PII); created/updated/deleted by author or Admin.
+// - users/{userId}: private role profile (uid, displayName, photoURL, role, ownerUpgraded, timestamps).
+// - reports/{reportId}: community error reports (create signed-in; read/update/delete Admin).
+// - areaRequests/{reqId}: community area expansion requests (create signed-in; read/delete Admin).
+// - config/app: public feature flags & custom food types (get public; write Admin).
 //
 // Access Matrix:
-// Collection reviews ->
-//   get, list: public (requested community restaurant reviews; contains NO email/phone/PII)
-//   create: signed-in user (userId == request.auth.uid, authorRole == 'member' unless isAdmin())
-//   update: review owner (userId == request.auth.uid) or isAdmin() (userId/placeId/createdAt/authorRole immutable)
-//   delete: review owner (userId == request.auth.uid) or isAdmin()
-// Collection users ->
-//   get: owner (uid == request.auth.uid) or isAdmin()
-//   list: isAdmin()
-//   create: owner (uid == request.auth.uid, role == 'member' unless isAdmin())
-//   update: owner (cannot modify uid, createdAt, role) or isAdmin() (cannot modify uid, createdAt)
-//   delete: owner or isAdmin()
+// - places: get/list public if status == 'approved' (else owner/submitter/Admin); create auth; update Admin or owner/submitter (restricted fields); delete Admin or submitter if pending.
+// - reviews: get/list public; create auth (userId == uid, role == 'member' unless Admin); update author or Admin (locked attribution); delete author or Admin.
+// - users: get owner or Admin; list Admin; create owner (role == 'member' unless Admin); update owner (no role change) or Admin; delete Admin.
+// - reports: get/list/update/delete Admin; create auth (userId == uid, status == 'open').
+// - areaRequests: get/list/delete Admin; create auth (userId == uid).
+// - config/app: get public; create/update/delete Admin.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -49,34 +31,143 @@ service cloud.firestore {
 
     function isAdmin() {
       return isAuthenticated()
-        && request.auth.token.email == 'vanngancabg@gmail.com'
-        && request.auth.token.email_verified == true;
+        && request.auth.token.get('email', '') == 'vanngancabg@gmail.com'
+        && request.auth.token.get('email_verified', false) == true;
     }
 
-    function hasRequiredFields(fields) {
-      return request.resource.data.keys().hasAll(fields);
+    function isTrustedUser() {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'trusted';
     }
 
-    function hasOnlyAllowedFields(fields) {
-      return request.resource.data.keys().hasOnly(fields);
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
     }
 
     function areImmutableFieldsUnchanged(fields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
-    function isOptionalPhotoUrl(val) {
+    function isOptionalHttpsUrl(val) {
       return val is string
         && val.size() <= 500
-        && (val == '' || val.matches('^https://.*') || val.matches('^http://.*'));
+        && (val == '' || val.matches('^https://.*'));
+    }
+
+    function isValidPlaceImage(val, required) {
+      return val is string
+        && val.size() <= 420000
+        && (
+          (!required && val == '')
+          || val.matches('^https://.*')
+          || val.matches('^data:image/(jpeg|jpg|webp);base64,.*')
+        );
+    }
+
+    function isValidLocation(loc) {
+      return loc is map
+        && hasOnlyAllowedFields(loc, ['lat', 'lng', 'mapsUrl', 'source'])
+        && (!('lat' in loc) || (loc.lat is number && loc.lat >= -90 && loc.lat <= 90))
+        && (!('lng' in loc) || (loc.lng is number && loc.lng >= -180 && loc.lng <= 180))
+        && (!('mapsUrl' in loc) || (loc.mapsUrl is string && loc.mapsUrl.size() <= 1000 && (loc.mapsUrl == '' || loc.mapsUrl.matches('^https://.*'))))
+        && (!('source' in loc) || (loc.source is string && loc.source.size() <= 40));
     }
 
     function isValidRole(role) {
       return role in ['member', 'trusted', 'vip', 'owner', 'admin'];
     }
 
+    function isValidPlace(data) {
+      return hasRequiredFields(data, [
+          'name',
+          'areaId',
+          'venueType',
+          'address',
+          'cuisine',
+          'foodTypes',
+          'slots',
+          'openHour',
+          'closeHour',
+          'priceMin',
+          'priceMax',
+          'priceTier',
+          'coverImage',
+          'verified',
+          'status',
+          'submittedBy',
+          'submittedByUid',
+          'createdAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'name',
+          'areaId',
+          'venueType',
+          'street',
+          'address',
+          'phone',
+          'cuisine',
+          'foodTypes',
+          'slots',
+          'openHour',
+          'closeHour',
+          'priceMin',
+          'priceMax',
+          'priceTier',
+          'distanceKm',
+          'parking',
+          'tags',
+          'reason',
+          'voucher',
+          'coverImage',
+          'venueImage',
+          'location',
+          'verified',
+          'status',
+          'submittedBy',
+          'submittedByUid',
+          'ownerUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.areaId is string && data.areaId.size() >= 1 && data.areaId.size() <= 80
+        && data.venueType in ['food', 'drink']
+        && (!('street' in data) || (data.street is string && data.street.size() <= 100))
+        && data.address is string && data.address.size() >= 1 && data.address.size() <= 250
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && data.cuisine is string && data.cuisine.size() >= 1 && data.cuisine.size() <= 160
+        && data.foodTypes is list && data.foodTypes.size() >= 1 && data.foodTypes.size() <= 15
+        && data.slots is list && data.slots.size() >= 1 && data.slots.size() <= 5
+        && data.slots.hasOnly(['sang', 'trua', 'chieu', 'toi', 'dem'])
+        && data.openHour is number && data.openHour >= 0 && data.openHour <= 24
+        && data.closeHour is number && data.closeHour >= 0 && data.closeHour <= 24
+        && data.priceMin is number && data.priceMin >= 0 && data.priceMin <= 10000000
+        && data.priceMax is number && data.priceMax >= data.priceMin && data.priceMax <= 10000000
+        && data.priceTier in ['low', 'mid', 'high']
+        && (!('distanceKm' in data) || (data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 100))
+        && (!('parking' in data) || (data.parking is string && data.parking.size() <= 120))
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 15))
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 500))
+        && (!('voucher' in data) || (data.voucher is string && data.voucher.size() <= 200))
+        && isValidPlaceImage(data.coverImage, true)
+        && (!('venueImage' in data) || isValidPlaceImage(data.venueImage, false))
+        && (!('location' in data) || isValidLocation(data.location))
+        && data.verified is bool
+        && data.status in ['approved', 'pending']
+        && data.submittedBy is string && data.submittedBy.size() >= 1 && data.submittedBy.size() <= 80
+        && data.submittedByUid is string && data.submittedByUid.size() >= 1 && data.submittedByUid.size() <= 128
+        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128))
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
     function isValidReview(data) {
-      return hasRequiredFields([
+      return hasRequiredFields(data, [
           'placeId',
           'placeName',
           'userId',
@@ -86,7 +177,7 @@ service cloud.firestore {
           'comment',
           'createdAt'
         ])
-        && hasOnlyAllowedFields([
+        && hasOnlyAllowedFields(data, [
           'placeId',
           'placeName',
           'userId',
@@ -105,9 +196,9 @@ service cloud.firestore {
         && data.placeName is string && data.placeName.size() >= 1 && data.placeName.size() <= 160
         && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
-        && (!('authorPhoto' in data) || isOptionalPhotoUrl(data.authorPhoto))
+        && (!('authorPhoto' in data) || isOptionalHttpsUrl(data.authorPhoto))
         && data.authorRole is string && isValidRole(data.authorRole)
-        && data.rating is number && data.rating >= 0 && data.rating <= 5
+        && data.rating is int && data.rating >= 0 && data.rating <= 5
         && data.comment is string && data.comment.size() <= 400
         && (!('willReturn' in data) || data.willReturn in ['', 'yes', 'maybe', 'no'])
         && (!('priceFeel' in data) || data.priceFeel in ['', 'dung-gia', 'hoi-re', 'tang-gia'])
@@ -117,14 +208,107 @@ service cloud.firestore {
     }
 
     function isValidUser(data) {
-      return hasRequiredFields(['uid', 'displayName', 'role', 'createdAt'])
-        && hasOnlyAllowedFields(['uid', 'displayName', 'photoURL', 'role', 'createdAt', 'updatedAt'])
+      return hasRequiredFields(data, ['uid', 'displayName', 'role', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['uid', 'displayName', 'photoURL', 'role', 'ownerUpgraded', 'createdAt', 'updatedAt'])
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
-        && (!('photoURL' in data) || isOptionalPhotoUrl(data.photoURL))
+        && (!('photoURL' in data) || isOptionalHttpsUrl(data.photoURL))
         && data.role is string && isValidRole(data.role)
+        && (!('ownerUpgraded' in data) || data.ownerUpgraded is bool)
         && data.createdAt is timestamp
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidReport(data) {
+      return hasRequiredFields(data, ['placeId', 'placeName', 'type', 'note', 'userId', 'by', 'status', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['placeId', 'placeName', 'type', 'note', 'userId', 'by', 'status', 'createdAt', 'updatedAt'])
+        && data.placeId is string && data.placeId.size() >= 1 && data.placeId.size() <= 80
+        && data.placeName is string && data.placeName.size() >= 1 && data.placeName.size() <= 120
+        && data.type is string && data.type.size() >= 1 && data.type.size() <= 100
+        && data.note is string && data.note.size() <= 500
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.by is string && data.by.size() >= 1 && data.by.size() <= 80
+        && data.status in ['open', 'resolved']
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidAreaRequest(data) {
+      return hasRequiredFields(data, ['area', 'userId', 'by', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['area', 'userId', 'by', 'createdAt'])
+        && data.area is string && data.area.size() >= 1 && data.area.size() <= 160
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.by is string && data.by.size() >= 1 && data.by.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAppConfig(data) {
+      return hasOnlyAllowedFields(data, [
+          'freeLaunchMode',
+          'antiRepeatDaysDefault',
+          'vipMonthlyPrice',
+          'swipeMode',
+          'coupleMatch',
+          'ownerPortal',
+          'customFoodTypes',
+          'updatedAt'
+        ])
+        && (!('freeLaunchMode' in data) || data.freeLaunchMode is bool)
+        && (!('antiRepeatDaysDefault' in data) || (data.antiRepeatDaysDefault is int && data.antiRepeatDaysDefault >= 1 && data.antiRepeatDaysDefault <= 60))
+        && (!('vipMonthlyPrice' in data) || (data.vipMonthlyPrice is int && data.vipMonthlyPrice >= 0 && data.vipMonthlyPrice <= 5000000))
+        && (!('swipeMode' in data) || data.swipeMode is bool)
+        && (!('coupleMatch' in data) || data.coupleMatch is bool)
+        && (!('ownerPortal' in data) || data.ownerPortal is bool)
+        && (!('customFoodTypes' in data) || (data.customFoodTypes is list && data.customFoodTypes.size() <= 60))
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isFreeLaunchActive() {
+      return !exists(/databases/$(database)/documents/config/app)
+        || get(/databases/$(database)/documents/config/app).data.get('freeLaunchMode', false) == true;
+    }
+
+    match /places/{placeId} {
+      allow get: if resource.data.get('status', '') == 'approved'
+        || isAdmin()
+        || (isAuthenticated() && resource.data.get('submittedByUid', '') == request.auth.uid)
+        || (isAuthenticated() && resource.data.get('ownerUid', '') == request.auth.uid);
+      allow list: if resource.data.status == 'approved'
+        || isAdmin()
+        || (isAuthenticated() && resource.data.submittedByUid == request.auth.uid)
+        || (isAuthenticated() && resource.data.get('ownerUid', '') == request.auth.uid);
+      allow create: if isAuthenticated()
+        && isValidPlace(request.resource.data)
+        && request.resource.data.submittedByUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && !('updatedAt' in request.resource.data)
+        && (isAdmin() || request.resource.data.get('ownerUid', '') == '')
+        && (
+          isAdmin()
+          || (isTrustedUser() && request.resource.data.status == 'approved' && request.resource.data.verified == false)
+          || (request.resource.data.status == 'pending' && request.resource.data.verified == false)
+        );
+      allow update: if isValidPlace(request.resource.data)
+        && areImmutableFieldsUnchanged(['submittedByUid', 'submittedBy', 'createdAt'])
+        && request.resource.data.updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isAuthenticated()
+            && areImmutableFieldsUnchanged(['status', 'verified', 'ownerUid'])
+            && (
+              resource.data.get('ownerUid', '') == request.auth.uid
+              || (resource.data.get('submittedByUid', '') == request.auth.uid && resource.data.get('status', '') == 'pending')
+            )
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'name', 'street', 'address', 'phone', 'cuisine', 'foodTypes', 'slots',
+              'openHour', 'closeHour', 'priceMin', 'priceMax', 'priceTier', 'parking',
+              'tags', 'reason', 'voucher', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin()
+        || (isAuthenticated() && resource.data.get('submittedByUid', '') == request.auth.uid && resource.data.get('status', '') == 'pending');
     }
 
     match /reviews/{reviewId} {
@@ -133,12 +317,15 @@ service cloud.firestore {
         && isValidReview(request.resource.data)
         && request.resource.data.userId == request.auth.uid
         && (request.resource.data.authorRole == 'member' || isAdmin())
+        && exists(/databases/$(database)/documents/places/$(request.resource.data.placeId))
+        && (isAdmin() || get(/databases/$(database)/documents/places/$(request.resource.data.placeId)).data.get('status', '') == 'approved')
         && request.resource.data.createdAt == request.time
         && !('updatedAt' in request.resource.data);
       allow update: if isAuthenticated()
         && isValidReview(request.resource.data)
-        && areImmutableFieldsUnchanged(['userId', 'placeId', 'createdAt', 'authorRole'])
+        && areImmutableFieldsUnchanged(['userId', 'placeId', 'placeName', 'authorName', 'authorPhoto', 'authorRole', 'createdAt'])
         && (resource.data.userId == request.auth.uid || isAdmin())
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'comment', 'willReturn', 'updatedAt'])
         && request.resource.data.updatedAt == request.time;
       allow delete: if isAuthenticated()
         && (resource.data.userId == request.auth.uid || isAdmin());
@@ -151,13 +338,57 @@ service cloud.firestore {
         && isValidUser(request.resource.data)
         && request.resource.data.uid == userId
         && (request.resource.data.role == 'member' || isAdmin())
+        && request.resource.data.get('ownerUpgraded', false) == false
         && request.resource.data.createdAt == request.time
         && !('updatedAt' in request.resource.data);
       allow update: if isValidUser(request.resource.data)
         && areImmutableFieldsUnchanged(['uid', 'createdAt'])
-        && ((isOwner(userId) && areImmutableFieldsUnchanged(['role'])) || isAdmin())
+        && request.resource.data.updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && areImmutableFieldsUnchanged(['role'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'photoURL', 'ownerUpgraded', 'updatedAt'])
+            && (
+              request.resource.data.get('ownerUpgraded', false) == resource.data.get('ownerUpgraded', false)
+              || request.resource.data.get('ownerUpgraded', false) == false
+              || isFreeLaunchActive()
+            )
+          )
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /reports/{reportId} {
+      allow get, list, delete: if isAdmin();
+      allow create: if isAuthenticated()
+        && isValidReport(request.resource.data)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'open'
+        && exists(/databases/$(database)/documents/places/$(request.resource.data.placeId))
+        && request.resource.data.createdAt == request.time
+        && !('updatedAt' in request.resource.data);
+      allow update: if isAdmin()
+        && isValidReport(request.resource.data)
+        && areImmutableFieldsUnchanged(['placeId', 'placeName', 'userId', 'by', 'createdAt'])
         && request.resource.data.updatedAt == request.time;
-      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    match /areaRequests/{reqId} {
+      allow get, list, delete: if isAdmin();
+      allow create: if isAuthenticated()
+        && isValidAreaRequest(request.resource.data)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.createdAt == request.time;
+    }
+
+    match /config/app {
+      allow get: if true;
+      allow create, update: if isAdmin()
+        && isValidAppConfig(request.resource.data)
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isAdmin();
     }
 
     match /{document=**} {

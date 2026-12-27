@@ -58,10 +58,10 @@ export const DEFAULT_CONFIG = {
     },
   ],
   vietQr: {
-    bankName: 'Ngân hàng mẫu (MB / Vietcombank)',
-    accountNo: '0900 1234 5678',
+    bankName: '',
+    accountNo: '',
     accountHolder: 'AN GI HOM NAY',
-    note: 'Giai đoạn 2 sẽ kết nối PayOS / SePay để tự động kích hoạt VIP sau 5-10 giây.',
+    note: 'Chưa bật thu phí trong giai đoạn mở rộng cộng đồng.',
   },
 };
 
