@@ -1687,11 +1687,8 @@ function renderSubmitView() {
     <div class="surface-card" style="max-width:740px;margin:0 auto">
       ${s.currentRole === 'guest' ? `
         <div class="preview-note" style="flex-wrap:wrap;justify-content:space-between;align-items:center">
-          <span>Bạn đang là <strong>Khách</strong>. Đăng nhập hoặc tạo tài khoản miễn phí để đóng góp quán ngon cho cộng đồng!</span>
-          <div style="display:flex;gap:6px">
-            <button class="btn btn-primary btn-sm" id="sub-go-login" type="button">Đăng nhập</button>
-            <button class="btn btn-secondary btn-sm" id="sub-go-register" type="button">Đăng ký</button>
-          </div>
+          <span>Bạn đang là <strong>Khách</strong>. Đăng nhập bằng Google để đóng góp quán ngon lên hệ thống!</span>
+          <button class="btn btn-primary btn-sm" id="sub-go-login" type="button">Đăng nhập Google</button>
         </div>` : ''}
 
       <form id="submit-place-form" class="form-grid">
@@ -1818,7 +1815,7 @@ function renderSubmitView() {
                 <span class="upload-hint">Ảnh mặt tiền hoặc không gian quán để mọi người dễ nhận ra.</span>
               </div>
             </div>
-            <p class="upload-hint">Tự động nén gọn để tải nhanh trên 4G. Bản thử nghiệm lưu tạm trên trình duyệt; khi chạy thật sẽ lưu lên <strong>Cloudflare R2 / Firebase Storage</strong> thay vì Google Drive.</p>
+            <p class="upload-hint">Tự động nén gọn (dưới ~270 KB/ảnh) để tải nhanh trên 4G và lưu trực tiếp cùng thông tin quán trên <strong>Firebase Firestore</strong>.</p>
           </div>
         </div>
 
@@ -1848,10 +1845,6 @@ function renderSubmitView() {
   `;
 
   root.querySelector('#sub-go-login')?.addEventListener('click', () => {
-    ui.authError = '';
-    switchView('account');
-  });
-  root.querySelector('#sub-go-register')?.addEventListener('click', () => {
     ui.authError = '';
     switchView('account');
   });
@@ -2312,7 +2305,7 @@ function renderVipView() {
           <li>Quay may mắn đổi gió không giới hạn — <strong>đã mở sẵn</strong></li>
           <li>Chế độ <strong>Cặp đôi</strong> hai người cùng chọn quán — <strong>đã mở sẵn</strong></li>
           <li>Ưu đãi / Voucher độc quyền từ quán đối tác</li>
-          <li>${freeMode ? 'Chưa thu phí — sẽ kết nối VietQR tự động ở giai đoạn sau' : 'Tự động kích hoạt qua VietQR (kết nối ở Giai đoạn 2)'}</li>
+          <li>${freeMode ? 'Chưa thu phí — sẽ kết nối VietQR tự động ở giai đoạn sau' : 'Tự động kích hoạt qua VietQR (khi bật thu phí)'}</li>
         </ul>
         ${freeMode
           ? `<button class="btn btn-jade btn-block vip-buy-btn" data-plan="${monthly.id}" type="button">${s.currentRole === 'vip' ? '✓ Bạn đang mang huy hiệu VIP (Free)' : 'Nâng cấp huy hiệu VIP miễn phí (0đ)'}</button>`

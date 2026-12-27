@@ -1,8 +1,9 @@
 /**
  * Mô-đun xử lý ảnh upload từ người dùng.
- * Hiện tại nén ảnh bằng Canvas trực tiếp trên trình duyệt để lưu gọn khi dùng thử.
- * Khi triển khai backend thật (Cloudflare R2 / Firebase Storage / Cloudinary),
- * chỉ cần thay hàm uploadImage() ở đây mà không phải sửa form giao diện.
+ * Nén ảnh bằng Canvas trực tiếp trên trình duyệt (dưới ~270 KB/ảnh JPEG) để lưu cùng
+ * dữ liệu quán trên Firebase Firestore (giới hạn 1 MiB/document).
+ * Khi lượng quán lớn, chỉ cần thay hàm uploadImage() ở đây sang Cloudflare R2
+ * mà không phải sửa form giao diện.
  */
 export const MAX_PLACE_PHOTOS = 2;
 export const MIN_PLACE_PHOTOS = 1;
