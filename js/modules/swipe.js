@@ -1,4 +1,4 @@
-import { formatOpenHours, isPlaceOpenNow } from './picker.js';
+import { formatOpenDaysShort, formatOpenHours, isPlaceOpenNow } from './picker.js';
 
 function escapeHtml(str = '') {
   return String(str)
@@ -75,7 +75,7 @@ export function renderSwipeDeck(container, places, handlers) {
               <div class="place-basic-list">
                 <div class="place-basic-item">
                   <span class="place-basic-label">Giờ mở</span>
-                  <span class="place-basic-value tabular">${escapeHtml(formatOpenHours(current))}</span>
+                  <span class="place-basic-value tabular">${escapeHtml(formatOpenHours(current))}${formatOpenDaysShort(current) ? ` · ${escapeHtml(formatOpenDaysShort(current))}` : ''}</span>
                 </div>
                 <div class="place-basic-item">
                   <span class="place-basic-label">${current.venueType === 'drink' ? 'Đồ uống' : 'Món chính'}</span>

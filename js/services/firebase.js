@@ -312,6 +312,21 @@ function sanitizeTimeRanges(rawList, fallbackOpen, fallbackClose) {
   return [{ openHour: clampHour(fallbackOpen), closeHour: clampHour(fallbackClose) }];
 }
 
+const DEFAULT_OPEN_DAYS = [1, 2, 3, 4, 5, 6, 0];
+
+function sanitizeOpenDays(rawList) {
+  const list = Array.isArray(rawList) ? rawList : [];
+  const seen = new Set();
+  for (const item of list) {
+    const n = Number(item);
+    if (Number.isInteger(n) && n >= 0 && n <= 6) {
+      seen.add(n);
+    }
+  }
+  if (!seen.size) return [...DEFAULT_OPEN_DAYS];
+  return DEFAULT_OPEN_DAYS.filter((d) => seen.has(d));
+}
+
 function mapPlaceDoc(d) {
   const data = d.data() || {};
   const coverImage = data.coverImage || '';
@@ -321,6 +336,7 @@ function mapPlaceDoc(d) {
   const openHour = clampHour(data.openHour);
   const closeHour = clampHour(data.closeHour);
   const timeRanges = sanitizeTimeRanges(data.timeRanges, openHour, closeHour);
+  const openDays = sanitizeOpenDays(data.openDays);
   return {
     id: d.id,
     name: data.name || '',
@@ -335,6 +351,7 @@ function mapPlaceDoc(d) {
     openHour,
     closeHour,
     timeRanges,
+    openDays,
     priceMin: Number(data.priceMin) || 0,
     priceMax: Number(data.priceMax) || 0,
     priceTier: ['low', 'mid', 'high'].includes(data.priceTier) ? data.priceTier : 'mid',
@@ -425,6 +442,7 @@ export async function createCloudPlace(input, { status = 'pending', submittedBy 
   const firstOpen = clampHour(input.openHour);
   const firstClose = clampHour(input.closeHour);
   const timeRanges = sanitizeTimeRanges(input.timeRanges, firstOpen, firstClose);
+  const openDays = sanitizeOpenDays(input.openDays);
 
   const payload = {
     name: String(input.name || '').trim().slice(0, 120),
@@ -439,6 +457,7 @@ export async function createCloudPlace(input, { status = 'pending', submittedBy 
     openHour: timeRanges[0].openHour,
     closeHour: timeRanges[0].closeHour,
     timeRanges,
+    openDays,
     priceMin: Math.max(0, Math.min(10000000, Math.round(Number(input.priceMin) || 0))),
     priceMax: Math.max(
       Math.max(0, Math.min(10000000, Math.round(Number(input.priceMin) || 0))),
@@ -489,6 +508,9 @@ export async function updateCloudPlace(placeId, updates) {
   } else {
     if ('openHour' in updates) allowed.openHour = clampHour(updates.openHour);
     if ('closeHour' in updates) allowed.closeHour = clampHour(updates.closeHour);
+  }
+  if ('openDays' in updates && Array.isArray(updates.openDays) && updates.openDays.length) {
+    allowed.openDays = sanitizeOpenDays(updates.openDays);
   }
   if ('parking' in updates) allowed.parking = String(updates.parking || '').trim().slice(0, 120);
   if ('tags' in updates) allowed.tags = (Array.isArray(updates.tags) ? updates.tags : []).slice(0, 15).map((x) => String(x).slice(0, 40));

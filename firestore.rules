@@ -100,6 +100,22 @@ service cloud.firestore {
         && (list.size() < 6 || isValidTimeRange(list[5]));
     }
 
+    function isValidDayNumber(n) {
+      return n is int && n >= 0 && n <= 6;
+    }
+
+    function isValidOpenDays(list) {
+      return list is list && list.size() >= 1 && list.size() <= 7
+        && list.hasOnly([0, 1, 2, 3, 4, 5, 6])
+        && isValidDayNumber(list[0])
+        && (list.size() < 2 || isValidDayNumber(list[1]))
+        && (list.size() < 3 || isValidDayNumber(list[2]))
+        && (list.size() < 4 || isValidDayNumber(list[3]))
+        && (list.size() < 5 || isValidDayNumber(list[4]))
+        && (list.size() < 6 || isValidDayNumber(list[5]))
+        && (list.size() < 7 || isValidDayNumber(list[6]));
+    }
+
     function isValidPlace(data) {
       return hasRequiredFields(data, [
           'name',
@@ -134,6 +150,7 @@ service cloud.firestore {
           'openHour',
           'closeHour',
           'timeRanges',
+          'openDays',
           'priceMin',
           'priceMax',
           'priceTier',
@@ -167,6 +184,7 @@ service cloud.firestore {
         && data.openHour is number && data.openHour >= 0 && data.openHour <= 24
         && data.closeHour is number && data.closeHour >= 0 && data.closeHour <= 24
         && (!('timeRanges' in data) || isValidTimeRanges(data.timeRanges))
+        && (!('openDays' in data) || isValidOpenDays(data.openDays))
         && data.priceMin is number && data.priceMin >= 0 && data.priceMin <= 10000000
         && data.priceMax is number && data.priceMax >= data.priceMin && data.priceMax <= 10000000
         && data.priceTier in ['low', 'mid', 'high']
@@ -344,7 +362,7 @@ service cloud.firestore {
             )
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'name', 'street', 'address', 'phone', 'cuisine', 'foodTypes', 'slots',
-              'openHour', 'closeHour', 'timeRanges', 'priceMin', 'priceMax', 'priceTier', 'parking',
+              'openHour', 'closeHour', 'timeRanges', 'openDays', 'priceMin', 'priceMax', 'priceTier', 'parking',
               'tags', 'reason', 'voucher', 'updatedAt'
             ])
           )

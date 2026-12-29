@@ -4,12 +4,77 @@ import { getPlaceDistanceKm } from './location.js';
 
 export const MAX_OPEN_HOURS_RANGES = 6;
 
-function isHourInRange(h, openHour, closeHour) {
-  if (Math.abs(openHour - closeHour) < 0.001) return true; // Mở cả ngày 24/24
-  if (closeHour > openHour) {
-    return h >= openHour && h <= closeHour;
+/** Thứ tự ngày trong tuần theo thói quen Việt Nam: Thứ 2 -> Chủ nhật (giá trị khớp Date.getDay(): 0 = CN, 1 = T2..6 = T7) */
+export const ALL_OPEN_DAYS = [1, 2, 3, 4, 5, 6, 0];
+
+export const OPEN_DAY_OPTIONS = [
+  { id: 1, label: 'T2', full: 'Thứ 2' },
+  { id: 2, label: 'T3', full: 'Thứ 3' },
+  { id: 3, label: 'T4', full: 'Thứ 4' },
+  { id: 4, label: 'T5', full: 'Thứ 5' },
+  { id: 5, label: 'T6', full: 'Thứ 6' },
+  { id: 6, label: 'T7', full: 'Thứ 7' },
+  { id: 0, label: 'CN', full: 'Chủ nhật' },
+];
+
+const DAY_SHORT_MAP = Object.fromEntries(OPEN_DAY_OPTIONS.map((d) => [d.id, d.label]));
+const DAY_INDEX_MAP = Object.fromEntries(ALL_OPEN_DAYS.map((d, i) => [d, i]));
+
+/**
+ * Lấy danh sách ngày mở cửa trong tuần của quán (đã khử trùng & sắp xếp T2 -> CN).
+ * Tương thích ngược với các quán cũ chưa lưu openDays (mặc định mở cả tuần).
+ */
+export function getPlaceOpenDays(place) {
+  const raw = Array.isArray(place?.openDays) ? place.openDays : [];
+  const seen = new Set();
+  for (const item of raw) {
+    const n = Number(item);
+    if (Number.isInteger(n) && n >= 0 && n <= 6) {
+      seen.add(n);
+    }
   }
-  return h >= openHour || h <= closeHour;
+  if (!seen.size) return [...ALL_OPEN_DAYS];
+  return ALL_OPEN_DAYS.filter((d) => seen.has(d));
+}
+
+export function isPlaceOpenAllWeek(place) {
+  return getPlaceOpenDays(place).length === 7;
+}
+
+export function isPlaceOpenToday(place, date = new Date()) {
+  return getPlaceOpenDays(place).includes(date.getDay());
+}
+
+/**
+ * Hiển thị lịch mở cửa trong tuần ngắn gọn cho thẻ quán (chỉ trả text rút gọn, rỗng nếu mở cả tuần).
+ */
+export function formatOpenDaysShort(place) {
+  const days = getPlaceOpenDays(place);
+  if (days.length === 7) return '';
+  if (days.length === 2 && days.includes(6) && days.includes(0)) return 'T7, CN';
+  if (days.length === 5 && !days.includes(6) && !days.includes(0)) return 'T2–T6';
+  const indices = days.map((d) => DAY_INDEX_MAP[d]);
+  const isContiguous = indices.length >= 3 && indices.every((v, i) => i === 0 || v === indices[i - 1] + 1);
+  if (isContiguous) {
+    return `${DAY_SHORT_MAP[days[0]]}–${DAY_SHORT_MAP[days[days.length - 1]]}`;
+  }
+  return days.map((d) => DAY_SHORT_MAP[d]).join(', ');
+}
+
+/**
+ * Hiển thị lịch mở cửa trong tuần đầy đủ cho modal chi tiết, form đóng góp & Admin.
+ */
+export function formatOpenDays(place) {
+  const days = getPlaceOpenDays(place);
+  if (days.length === 7) return 'Mở cả tuần';
+  if (days.length === 2 && days.includes(6) && days.includes(0)) return 'Chỉ cuối tuần (T7, CN)';
+  if (days.length === 5 && !days.includes(6) && !days.includes(0)) return 'Thứ 2 – Thứ 6';
+  const indices = days.map((d) => DAY_INDEX_MAP[d]);
+  const isContiguous = indices.length >= 3 && indices.every((v, i) => i === 0 || v === indices[i - 1] + 1);
+  if (isContiguous) {
+    return `${DAY_SHORT_MAP[days[0]]} – ${DAY_SHORT_MAP[days[days.length - 1]]}`;
+  }
+  return days.map((d) => DAY_SHORT_MAP[d]).join(', ');
 }
 
 /**
@@ -44,8 +109,21 @@ export function getPlaceTimeRanges(place) {
 }
 
 export function isPlaceOpenNow(place, date = new Date()) {
+  const today = date.getDay();
+  const yesterday = (today + 6) % 7;
+  const openDays = getPlaceOpenDays(place);
   const h = date.getHours() + date.getMinutes() / 60;
-  return getPlaceTimeRanges(place).some((r) => isHourInRange(h, r.openHour, r.closeHour));
+
+  return getPlaceTimeRanges(place).some((r) => {
+    if (Math.abs(r.openHour - r.closeHour) < 0.001) {
+      return openDays.includes(today); // 24/24 chỉ trong những ngày quán có mở cửa
+    }
+    if (r.closeHour > r.openHour) {
+      return openDays.includes(today) && h >= r.openHour && h <= r.closeHour;
+    }
+    // Ca qua nửa đêm (vd: 20:00 -> 02:00): phần >= openHour thuộc hôm nay, phần <= closeHour thuộc ca tối hôm qua
+    return (openDays.includes(today) && h >= r.openHour) || (openDays.includes(yesterday) && h <= r.closeHour);
+  });
 }
 
 export function formatHour(hourNum) {
@@ -58,21 +136,39 @@ export function formatHour(hourNum) {
 export function getNextOpenLabel(place, date = new Date()) {
   const ranges = getPlaceTimeRanges(place);
   if (!ranges.length) return 'Ngoài giờ';
-  if (ranges.some((r) => Math.abs(r.openHour - r.closeHour) < 0.001)) {
-    return 'Mở 24/24';
-  }
+  const openDays = getPlaceOpenDays(place);
+  const today = date.getDay();
+  const is24h = ranges.some((r) => Math.abs(r.openHour - r.closeHour) < 0.001);
+  if (is24h && openDays.length === 7) return 'Mở 24/24';
+
   const h = date.getHours() + date.getMinutes() / 60;
-  let bestOpen = ranges[0].openHour;
-  let bestWait = Infinity;
-  for (const r of ranges) {
-    let wait = r.openHour - h;
-    if (wait < 0) wait += 24;
-    if (wait < bestWait) {
-      bestWait = wait;
-      bestOpen = r.openHour;
+  const earliestOpen = is24h
+    ? 0
+    : Math.min(...ranges.map((r) => r.openHour));
+
+  // Kiểm tra hôm nay trước (nếu có ca chưa tới giờ)
+  if (openDays.includes(today) && !is24h) {
+    let bestToday = Infinity;
+    for (const r of ranges) {
+      if (r.openHour > h && r.openHour < bestToday) {
+        bestToday = r.openHour;
+      }
+    }
+    if (Number.isFinite(bestToday)) {
+      return `Mở ${formatHour(bestToday)}`;
     }
   }
-  return `Mở ${formatHour(bestOpen)}`;
+
+  // Tìm ngày mở tiếp theo trong 7 ngày tới
+  for (let offset = 1; offset <= 7; offset += 1) {
+    const nextDay = (today + offset) % 7;
+    if (openDays.includes(nextDay)) {
+      const hourLabel = is24h ? '00:00' : formatHour(earliestOpen);
+      if (offset === 1) return `Mở mai · ${hourLabel}`;
+      return `Mở ${DAY_SHORT_MAP[nextDay]} · ${hourLabel}`;
+    }
+  }
+  return 'Tạm nghỉ';
 }
 
 export function parseTimeToHour(timeStr) {
