@@ -288,12 +288,34 @@ export async function updateCloudUserRole(userId, newRole) {
 }
 
 /* ==================== PLACES ==================== */
+function clampHour(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(24, n));
+}
+
+function sanitizeTimeRanges(rawList, fallbackOpen, fallbackClose) {
+  const list = Array.isArray(rawList) ? rawList : [];
+  const clean = list
+    .map((r) => ({
+      openHour: clampHour(r?.openHour),
+      closeHour: clampHour(r?.closeHour),
+    }))
+    .filter((r) => Number.isFinite(r.openHour) && Number.isFinite(r.closeHour))
+    .slice(0, 6);
+  if (clean.length) return clean;
+  return [{ openHour: clampHour(fallbackOpen), closeHour: clampHour(fallbackClose) }];
+}
+
 function mapPlaceDoc(d) {
   const data = d.data() || {};
   const coverImage = data.coverImage || '';
   const venueImage = data.venueImage || '';
   const venueImage2 = data.venueImage2 || '';
   const images = [coverImage, venueImage, venueImage2].filter(Boolean);
+  const openHour = clampHour(data.openHour);
+  const closeHour = clampHour(data.closeHour);
+  const timeRanges = sanitizeTimeRanges(data.timeRanges, openHour, closeHour);
   return {
     id: d.id,
     name: data.name || '',
@@ -305,8 +327,9 @@ function mapPlaceDoc(d) {
     cuisine: data.cuisine || '',
     foodTypes: Array.isArray(data.foodTypes) ? data.foodTypes : [],
     slots: Array.isArray(data.slots) ? data.slots : ['sang'],
-    openHour: Number(data.openHour) || 0,
-    closeHour: Number(data.closeHour) || 0,
+    openHour,
+    closeHour,
+    timeRanges,
     priceMin: Number(data.priceMin) || 0,
     priceMax: Number(data.priceMax) || 0,
     priceTier: ['low', 'mid', 'high'].includes(data.priceTier) ? data.priceTier : 'mid',
@@ -394,6 +417,10 @@ export async function createCloudPlace(input, { status = 'pending', submittedBy 
   const venueImage = sanitizePlaceImage(input.venueImage || '');
   const venueImage2 = sanitizePlaceImage(input.venueImage2 || '');
 
+  const firstOpen = clampHour(input.openHour);
+  const firstClose = clampHour(input.closeHour);
+  const timeRanges = sanitizeTimeRanges(input.timeRanges, firstOpen, firstClose);
+
   const payload = {
     name: String(input.name || '').trim().slice(0, 120),
     areaId: String(input.areaId || 'bg-ward-bac-giang').slice(0, 80),
@@ -404,8 +431,9 @@ export async function createCloudPlace(input, { status = 'pending', submittedBy 
     cuisine: String(input.cuisine || '').trim().slice(0, 160),
     foodTypes: (Array.isArray(input.foodTypes) ? input.foodTypes : []).slice(0, 15).map((x) => String(x).slice(0, 40)),
     slots: (Array.isArray(input.slots) ? input.slots : ['sang']).slice(0, 5),
-    openHour: Math.max(0, Math.min(24, Number(input.openHour) || 0)),
-    closeHour: Math.max(0, Math.min(24, Number(input.closeHour) || 0)),
+    openHour: timeRanges[0].openHour,
+    closeHour: timeRanges[0].closeHour,
+    timeRanges,
     priceMin: Math.max(0, Math.min(10000000, Math.round(Number(input.priceMin) || 0))),
     priceMax: Math.max(
       Math.max(0, Math.min(10000000, Math.round(Number(input.priceMin) || 0))),
@@ -448,8 +476,15 @@ export async function updateCloudPlace(placeId, updates) {
   if ('cuisine' in updates) allowed.cuisine = String(updates.cuisine || '').trim().slice(0, 160);
   if ('foodTypes' in updates) allowed.foodTypes = (Array.isArray(updates.foodTypes) ? updates.foodTypes : []).slice(0, 15).map((x) => String(x).slice(0, 40));
   if ('slots' in updates) allowed.slots = (Array.isArray(updates.slots) ? updates.slots : []).filter((x) => ['sang', 'trua', 'chieu', 'toi', 'dem'].includes(x)).slice(0, 5);
-  if ('openHour' in updates) allowed.openHour = Math.max(0, Math.min(24, Number(updates.openHour) || 0));
-  if ('closeHour' in updates) allowed.closeHour = Math.max(0, Math.min(24, Number(updates.closeHour) || 0));
+  if ('timeRanges' in updates && Array.isArray(updates.timeRanges) && updates.timeRanges.length) {
+    const ranges = sanitizeTimeRanges(updates.timeRanges, updates.openHour, updates.closeHour);
+    allowed.timeRanges = ranges;
+    allowed.openHour = ranges[0].openHour;
+    allowed.closeHour = ranges[0].closeHour;
+  } else {
+    if ('openHour' in updates) allowed.openHour = clampHour(updates.openHour);
+    if ('closeHour' in updates) allowed.closeHour = clampHour(updates.closeHour);
+  }
   if ('parking' in updates) allowed.parking = String(updates.parking || '').trim().slice(0, 120);
   if ('tags' in updates) allowed.tags = (Array.isArray(updates.tags) ? updates.tags : []).slice(0, 15).map((x) => String(x).slice(0, 40));
   if ('reason' in updates) allowed.reason = String(updates.reason || '').trim().slice(0, 500);

@@ -1562,6 +1562,90 @@
   flex-wrap: wrap;
 }
 
+.hours-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hours-row-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.hours-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hours-row-label {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--ink-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.hours-remove-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--bg-surface-warm);
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.hours-remove-btn:hover:not(:disabled) {
+  background: #fdecec;
+  border-color: #f3c2c2;
+  color: #b42318;
+}
+
+.hours-remove-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.hours-add-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: var(--radius-pill);
+  border: 1.5px dashed var(--brand-border);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.hours-add-btn:hover:not(:disabled) {
+  background: #f9e1d8;
+  border-color: var(--brand);
+}
+
+.hours-add-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 /* ==================== COMPACT CLICKABLE PLACE CARDS ==================== */
 .place-card.is-clickable {
   cursor: pointer;

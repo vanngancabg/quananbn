@@ -82,6 +82,24 @@ service cloud.firestore {
       return role in ['member', 'trusted', 'vip', 'owner', 'admin'];
     }
 
+    function isValidTimeRange(entry) {
+      return entry is map
+        && entry.keys().hasAll(['openHour', 'closeHour'])
+        && entry.keys().hasOnly(['openHour', 'closeHour'])
+        && entry.openHour is number && entry.openHour >= 0 && entry.openHour <= 24
+        && entry.closeHour is number && entry.closeHour >= 0 && entry.closeHour <= 24;
+    }
+
+    function isValidTimeRanges(list) {
+      return list is list && list.size() >= 1 && list.size() <= 6
+        && isValidTimeRange(list[0])
+        && (list.size() < 2 || isValidTimeRange(list[1]))
+        && (list.size() < 3 || isValidTimeRange(list[2]))
+        && (list.size() < 4 || isValidTimeRange(list[3]))
+        && (list.size() < 5 || isValidTimeRange(list[4]))
+        && (list.size() < 6 || isValidTimeRange(list[5]));
+    }
+
     function isValidPlace(data) {
       return hasRequiredFields(data, [
           'name',
@@ -115,6 +133,7 @@ service cloud.firestore {
           'slots',
           'openHour',
           'closeHour',
+          'timeRanges',
           'priceMin',
           'priceMax',
           'priceTier',
@@ -147,6 +166,7 @@ service cloud.firestore {
         && data.slots.hasOnly(['sang', 'trua', 'chieu', 'toi', 'dem'])
         && data.openHour is number && data.openHour >= 0 && data.openHour <= 24
         && data.closeHour is number && data.closeHour >= 0 && data.closeHour <= 24
+        && (!('timeRanges' in data) || isValidTimeRanges(data.timeRanges))
         && data.priceMin is number && data.priceMin >= 0 && data.priceMin <= 10000000
         && data.priceMax is number && data.priceMax >= data.priceMin && data.priceMax <= 10000000
         && data.priceTier in ['low', 'mid', 'high']
@@ -304,7 +324,7 @@ service cloud.firestore {
             )
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'name', 'street', 'address', 'phone', 'cuisine', 'foodTypes', 'slots',
-              'openHour', 'closeHour', 'priceMin', 'priceMax', 'priceTier', 'parking',
+              'openHour', 'closeHour', 'timeRanges', 'priceMin', 'priceMax', 'priceTier', 'parking',
               'tags', 'reason', 'voucher', 'updatedAt'
             ])
           )

@@ -1,13 +1,50 @@
 import { getFoodTypeLabel } from '../config.js';
 import { hasEatenRecently, getLastEatenAt } from '../services/store.js';
 
-export function isPlaceOpenNow(place, date = new Date()) {
-  if (place.openHour === place.closeHour) return true; // Mở cả ngày 24/24
-  const h = date.getHours() + date.getMinutes() / 60;
-  if (place.closeHour > place.openHour) {
-    return h >= place.openHour && h <= place.closeHour;
+export const MAX_OPEN_HOURS_RANGES = 6;
+
+function isHourInRange(h, openHour, closeHour) {
+  if (Math.abs(openHour - closeHour) < 0.001) return true; // Mở cả ngày 24/24
+  if (closeHour > openHour) {
+    return h >= openHour && h <= closeHour;
   }
-  return h >= place.openHour || h <= place.closeHour;
+  return h >= openHour || h <= closeHour;
+}
+
+/**
+ * Lấy danh sách các cung giờ mở cửa hợp lệ của quán.
+ * Tương thích ngược với các quán cũ chỉ lưu openHour/closeHour.
+ */
+export function getPlaceTimeRanges(place) {
+  const raw = Array.isArray(place?.timeRanges) ? place.timeRanges : [];
+  const valid = raw
+    .map((r) => ({
+      openHour: Number(r?.openHour),
+      closeHour: Number(r?.closeHour),
+    }))
+    .filter(
+      (r) =>
+        Number.isFinite(r.openHour) &&
+        Number.isFinite(r.closeHour) &&
+        r.openHour >= 0 &&
+        r.openHour <= 24 &&
+        r.closeHour >= 0 &&
+        r.closeHour <= 24
+    )
+    .slice(0, MAX_OPEN_HOURS_RANGES);
+
+  if (valid.length) return valid;
+  return [
+    {
+      openHour: Math.max(0, Math.min(24, Number(place?.openHour) || 0)),
+      closeHour: Math.max(0, Math.min(24, Number(place?.closeHour) || 0)),
+    },
+  ];
+}
+
+export function isPlaceOpenNow(place, date = new Date()) {
+  const h = date.getHours() + date.getMinutes() / 60;
+  return getPlaceTimeRanges(place).some((r) => isHourInRange(h, r.openHour, r.closeHour));
 }
 
 export function formatHour(hourNum) {
@@ -15,6 +52,26 @@ export function formatHour(hourNum) {
   const h = Math.floor(totalMins / 60);
   const m = totalMins % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function getNextOpenLabel(place, date = new Date()) {
+  const ranges = getPlaceTimeRanges(place);
+  if (!ranges.length) return 'Ngoài giờ';
+  if (ranges.some((r) => Math.abs(r.openHour - r.closeHour) < 0.001)) {
+    return 'Mở 24/24';
+  }
+  const h = date.getHours() + date.getMinutes() / 60;
+  let bestOpen = ranges[0].openHour;
+  let bestWait = Infinity;
+  for (const r of ranges) {
+    let wait = r.openHour - h;
+    if (wait < 0) wait += 24;
+    if (wait < bestWait) {
+      bestWait = wait;
+      bestOpen = r.openHour;
+    }
+  }
+  return `Mở ${formatHour(bestOpen)}`;
 }
 
 export function parseTimeToHour(timeStr) {
@@ -39,22 +96,39 @@ function overlapHours(aStart, aEnd, bStart, bEnd) {
 }
 
 /**
- * Căn cứ vào giờ mở cửa và giờ đóng cửa của quán để tự động xếp vào các khung giờ
- * Sáng / Trưa / Chiều / Tối / Đêm (hỗ trợ mở qua nửa đêm và mở 24/24).
+ * Căn cứ vào tất cả các cung giờ mở cửa của quán để tự động xếp vào các khung giờ
+ * Sáng / Trưa / Chiều / Tối / Đêm (hỗ trợ nhiều ca không liền mạch, qua nửa đêm và 24/24).
  */
-export function inferMealSlotsFromHours(openHour, closeHour) {
-  if (!Number.isFinite(openHour) || !Number.isFinite(closeHour)) return ['trua'];
-  if (Math.abs(openHour - closeHour) < 0.001) {
+export function inferMealSlotsFromRanges(ranges) {
+  const valid = (Array.isArray(ranges) ? ranges : []).filter(
+    (r) =>
+      r &&
+      Number.isFinite(r.openHour) &&
+      Number.isFinite(r.closeHour) &&
+      r.openHour >= 0 &&
+      r.openHour <= 24 &&
+      r.closeHour >= 0 &&
+      r.closeHour <= 24
+  );
+  if (!valid.length) return ['trua'];
+
+  if (valid.some((r) => Math.abs(r.openHour - r.closeHour) < 0.001)) {
     return ['sang', 'trua', 'chieu', 'toi', 'dem'];
   }
-  const openRanges = closeHour > openHour
-    ? [[openHour, closeHour]]
-    : [[openHour, 24], [0, closeHour]];
+
+  const openIntervals = [];
+  for (const r of valid) {
+    if (r.closeHour > r.openHour) {
+      openIntervals.push([r.openHour, r.closeHour]);
+    } else {
+      openIntervals.push([r.openHour, 24], [0, r.closeHour]);
+    }
+  }
 
   const matched = [];
   for (const slot of SLOT_INTERVALS) {
     let totalOverlap = 0;
-    for (const [os, oe] of openRanges) {
+    for (const [os, oe] of openIntervals) {
       for (const [ss, se] of slot.ranges) {
         totalOverlap += overlapHours(os, oe, ss, se);
       }
@@ -64,13 +138,18 @@ export function inferMealSlotsFromHours(openHour, closeHour) {
 
   if (matched.length) return matched;
 
-  // Fallback nếu quán mở dưới 30 phút: chọn khung chứa giờ mở cửa
+  // Fallback nếu mỗi ca mở dưới 30 phút: chọn khung chứa giờ mở cửa của từng ca
+  const fallback = [];
   for (const slot of SLOT_INTERVALS) {
-    if (slot.ranges.some(([ss, se]) => openHour >= ss && openHour < se)) {
-      return [slot.id];
+    if (valid.some((r) => slot.ranges.some(([ss, se]) => r.openHour >= ss && r.openHour < se))) {
+      fallback.push(slot.id);
     }
   }
-  return ['trua'];
+  return fallback.length ? fallback : ['trua'];
+}
+
+export function inferMealSlotsFromHours(openHour, closeHour) {
+  return inferMealSlotsFromRanges([{ openHour, closeHour }]);
 }
 
 export function formatPriceRange(place) {
@@ -87,10 +166,11 @@ export function getReturnRate(place) {
 }
 
 export function formatOpenHours(place) {
-  if (Math.abs((Number(place.openHour) || 0) - (Number(place.closeHour) || 0)) < 0.001) {
+  const ranges = getPlaceTimeRanges(place);
+  if (ranges.some((r) => Math.abs(r.openHour - r.closeHour) < 0.001)) {
     return 'Mở 24/24';
   }
-  return `${formatHour(place.openHour)} – ${formatHour(place.closeHour)}`;
+  return ranges.map((r) => `${formatHour(r.openHour)} – ${formatHour(r.closeHour)}`).join(' · ');
 }
 
 export function getPlaceReviewSummary(reviews = [], placeId) {

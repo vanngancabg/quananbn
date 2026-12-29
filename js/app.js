@@ -28,17 +28,20 @@ import {
 } from './services/store.js';
 import { clearLocalSession } from './modules/auth.js';
 import {
+  MAX_OPEN_HOURS_RANGES,
   filterPlaces,
   formatHour,
   formatOpenHours,
   formatPriceRange,
   getMapsUrl,
+  getNextOpenLabel,
   getPlaceFreshStatus,
   getPlaceReviewSummary,
+  getPlaceTimeRanges,
   getReturnRate,
   isPlaceOpenNow,
   parseTimeToHour,
-  inferMealSlotsFromHours,
+  inferMealSlotsFromRanges,
 } from './modules/picker.js';
 import { MAX_PLACE_PHOTOS, compressImageFile } from './modules/image-upload.js';
 import {
@@ -105,8 +108,7 @@ const ui = {
   draftSubmit: {
     venueType: 'food',
     selectedFoodTypes: [],
-    openTime: '06:30',
-    closeTime: '10:30',
+    timeRanges: [{ openTime: '06:30', closeTime: '10:30' }],
     coverImage: null, // { dataUrl, sizeKB, name } — bắt buộc, hiển thị làm ảnh bìa
     venueImage: null, // { dataUrl, sizeKB, name } — tùy chọn, ảnh quán 1
     venueImage2: null, // { dataUrl, sizeKB, name } — tùy chọn, ảnh quán 2
@@ -270,7 +272,7 @@ function choosePlace(place) {
     </p>
     <div class="place-reason" style="margin-bottom:14px">${escapeHtml(place.reason)}</div>
     <p style="font-size:13px;color:var(--ink-secondary);margin-bottom:14px">
-      Gửi xe: <strong>${escapeHtml(place.parking)}</strong> · Giờ bán: <strong class="tabular">${formatHour(place.openHour)} - ${formatHour(place.closeHour)}</strong>${place.phone ? ` · SĐT: <strong class="tabular">${escapeHtml(place.phone)}</strong>` : ''}
+      Gửi xe: <strong>${escapeHtml(place.parking)}</strong> · Giờ bán: <strong class="tabular">${escapeHtml(formatOpenHours(place))}</strong>${place.phone ? ` · SĐT: <strong class="tabular">${escapeHtml(place.phone)}</strong>` : ''}
     </p>
     ${place.voucher ? `<div class="place-voucher" style="margin-bottom:14px">Ưu đãi VIP: ${escapeHtml(place.voucher)}</div>` : ''}
     <div style="display:flex;flex-direction:column;gap:8px">
@@ -706,7 +708,7 @@ function renderPlaceCard(place, { hero = false } = {}) {
       <div class="place-media">
         <img src="${place.image}" alt="${escapeHtml(place.name)}" loading="lazy">
         <div class="place-media-top">
-          <span class="media-pill ${open ? 'open' : 'closed'}">${open ? 'Đang mở' : `Mở ${formatHour(place.openHour)}`}</span>
+          <span class="media-pill ${open ? 'open' : 'closed'}">${open ? 'Đang mở' : escapeHtml(getNextOpenLabel(place))}</span>
           <span class="media-pill ${fresh.key === 'never' ? 'fresh' : ''}">${escapeHtml(fresh.label)}</span>
         </div>
       </div>
@@ -1064,8 +1066,9 @@ function openPlaceDetailModal(place) {
   const galleryItems = getPlaceGalleryItems(place);
   const hasExactPin = Boolean(place.location?.mapsUrl || Number.isFinite(place.location?.lat));
   const hoursText = formatOpenHours(place);
-  const is24h = Math.abs((Number(place.openHour) || 0) - (Number(place.closeHour) || 0)) < 0.001;
-  const isOvernight = !is24h && Number(place.closeHour) < Number(place.openHour);
+  const placeRanges = getPlaceTimeRanges(place);
+  const is24h = placeRanges.some((r) => Math.abs(r.openHour - r.closeHour) < 0.001);
+  const isOvernight = !is24h && placeRanges.some((r) => r.closeHour < r.openHour);
   const slotLabels = (place.slots || [])
     .map((id) => MEAL_SLOTS.find((m) => m.id === id)?.label || id)
     .join(', ');
@@ -1076,7 +1079,7 @@ function openPlaceDetailModal(place) {
       <div style="min-width:0">
         <div class="detail-badges">
           <span class="badge ${place.venueType === 'drink' ? 'badge-drink' : 'badge-food'}">${getVenueTypeLabel(place.venueType)}</span>
-          <span class="badge ${open ? 'badge-fresh' : 'badge-fav'}">${open ? 'Đang mở' : `Mở ${formatHour(place.openHour)}`}</span>
+          <span class="badge ${open ? 'badge-fresh' : 'badge-fav'}">${open ? 'Đang mở' : escapeHtml(getNextOpenLabel(place))}</span>
           <span class="badge badge-gold tabular" id="detail-header-star" ${revSum.avg !== null ? '' : 'hidden'}>${revSum.avg !== null ? `★ ${revSum.avg.toFixed(1)} (${revSum.ratedCount})` : ''}</span>
           ${place.verified ? '<span class="badge badge-gold">Đã kiểm chứng</span>' : ''}
         </div>
@@ -1668,6 +1671,137 @@ function renderExploreView() {
 }
 
 /* ==================== VIEW 3: SUBMIT ==================== */
+function formatSlotsBadges(slotIds) {
+  return slotIds
+    .map((id) => {
+      const label = MEAL_SLOTS.find((m) => m.id === id)?.label || id;
+      return `<span class="badge badge-fresh">${label}</span>`;
+    })
+    .join('');
+}
+
+function getSuggestedNextRange(existingRanges) {
+  const last = existingRanges[existingRanges.length - 1];
+  const lastClose = last ? parseTimeToHour(last.closeTime) : null;
+  if (lastClose !== null && lastClose <= 12) {
+    return { openTime: '16:30', closeTime: '21:30' };
+  }
+  if (lastClose !== null && lastClose <= 15) {
+    return { openTime: '17:00', closeTime: '21:30' };
+  }
+  return { openTime: '18:00', closeTime: '22:00' };
+}
+
+function parseDraftTimeRanges(draftRanges) {
+  const parsed = [];
+  for (let i = 0; i < draftRanges.length; i += 1) {
+    const openHour = parseTimeToHour(draftRanges[i]?.openTime);
+    const closeHour = parseTimeToHour(draftRanges[i]?.closeTime);
+    if (openHour === null || closeHour === null) {
+      return { valid: false, invalidIndex: i, ranges: [] };
+    }
+    parsed.push({ openHour, closeHour });
+  }
+  return { valid: parsed.length > 0, invalidIndex: -1, ranges: parsed };
+}
+
+function mountTimeRangeEditor({ listEl, addBtn, previewEl, getRanges, setRanges, idPrefix = 'tr', disabled = false }) {
+  function syncPreview() {
+    if (!previewEl) return;
+    const current = getRanges();
+    const { valid, ranges } = parseDraftTimeRanges(current);
+    if (!valid) {
+      previewEl.innerHTML = '<span>Vui lòng chọn đầy đủ giờ mở cửa và đóng cửa cho mọi cung giờ.</span>';
+      return;
+    }
+    const inferred = inferMealSlotsFromRanges(ranges);
+    const has24h = ranges.some((r) => Math.abs(r.openHour - r.closeHour) < 0.001);
+    const hasOvernight = !has24h && ranges.some((r) => r.closeHour < r.openHour);
+    const extraNote = has24h
+      ? '<span class="badge badge-gold">Mở 24/24</span>'
+      : hasOvernight
+        ? '<span class="badge badge-blue">Qua nửa đêm</span>'
+        : '';
+    previewEl.innerHTML = `<span>Tự xếp vào khung giờ:</span> ${formatSlotsBadges(inferred)} ${extraNote}`;
+  }
+
+  function renderRows() {
+    const current = getRanges();
+    const showIndex = current.length > 1;
+    listEl.innerHTML = current
+      .map((row, idx) => {
+        const openId = `${idPrefix}-open-${idx}`;
+        const closeId = `${idPrefix}-close-${idx}`;
+        return `
+        <div class="hours-row-item" data-range-index="${idx}">
+          ${showIndex ? `
+          <div class="hours-row-head">
+            <span class="hours-row-label">Cung giờ ${idx + 1}</span>
+            <button class="hours-remove-btn" type="button" data-remove-range="${idx}" aria-label="Xóa cung giờ ${idx + 1}" title="Xóa cung giờ này" ${disabled ? 'disabled' : ''}>✕</button>
+          </div>` : ''}
+          <div class="hours-row">
+            <div class="field">
+              <label for="${openId}" style="font-size:12px;color:var(--ink-secondary)">Từ giờ (giờ : phút)</label>
+              <input class="input time-input" id="${openId}" type="time" required value="${escapeHtml(row.openTime || '')}" data-range-field="openTime" data-range-idx="${idx}" ${disabled ? 'disabled' : ''}>
+            </div>
+            <span class="hours-arrow" aria-hidden="true">→</span>
+            <div class="field">
+              <label for="${closeId}" style="font-size:12px;color:var(--ink-secondary)">Đến giờ (giờ : phút)</label>
+              <input class="input time-input" id="${closeId}" type="time" required value="${escapeHtml(row.closeTime || '')}" data-range-field="closeTime" data-range-idx="${idx}" ${disabled ? 'disabled' : ''}>
+            </div>
+          </div>
+        </div>`;
+      })
+      .join('');
+
+    listEl.querySelectorAll('[data-range-field]').forEach((input) => {
+      const handleInput = () => {
+        const idx = Number(input.dataset.rangeIdx);
+        const field = input.dataset.rangeField;
+        const next = getRanges().map((item, i) => (i === idx ? { ...item, [field]: input.value } : item));
+        setRanges(next);
+        syncPreview();
+      };
+      input.addEventListener('input', handleInput);
+      input.addEventListener('change', handleInput);
+    });
+
+    listEl.querySelectorAll('[data-remove-range]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (disabled) return;
+        const idx = Number(btn.dataset.removeRange);
+        const next = getRanges().filter((_, i) => i !== idx);
+        if (!next.length) return;
+        setRanges(next);
+        renderRows();
+      });
+    });
+
+    if (addBtn) {
+      const atMax = current.length >= MAX_OPEN_HOURS_RANGES;
+      addBtn.disabled = disabled || atMax;
+      addBtn.innerHTML = atMax
+        ? `Đã đạt tối đa ${MAX_OPEN_HOURS_RANGES} cung giờ`
+        : '<span aria-hidden="true" style="font-size:15px;line-height:1">＋</span> Thêm cung giờ';
+    }
+    syncPreview();
+  }
+
+  addBtn?.addEventListener('click', () => {
+    if (disabled) return;
+    const current = getRanges();
+    if (current.length >= MAX_OPEN_HOURS_RANGES) return;
+    const next = [...current, getSuggestedNextRange(current)];
+    setRanges(next);
+    renderRows();
+    const newInput = listEl.querySelector(`[data-range-idx="${next.length - 1}"][data-range-field="openTime"]`);
+    newInput?.focus();
+  });
+
+  renderRows();
+  return { renderRows, syncPreview };
+}
+
 function renderSubmitView() {
   const root = document.getElementById('view-submit');
   const s = getState();
@@ -1752,24 +1886,18 @@ function renderSubmitView() {
         <div class="field">
           <div class="hours-box">
             <div class="hours-head">
-              <label for="sub-open-time" style="margin:0">Giờ phục vụ của quán (mở cửa → đóng cửa) *</label>
+              <label style="margin:0">Giờ phục vụ của quán (có thể thêm nhiều cung giờ) *</label>
               <div class="hours-presets">
                 <button class="chip" type="button" data-hours-preset="06:00-10:30" style="padding:4px 9px;font-size:11.5px">Sáng</button>
+                <button class="chip" type="button" data-hours-preset="06:00-10:00|16:30-21:30" style="padding:4px 9px;font-size:11.5px">Sáng + Tối</button>
                 <button class="chip" type="button" data-hours-preset="07:00-22:00" style="padding:4px 9px;font-size:11.5px">Cả ngày</button>
                 <button class="chip" type="button" data-hours-preset="00:00-00:00" style="padding:4px 9px;font-size:11.5px">Mở 24/24</button>
               </div>
             </div>
-            <div class="hours-row">
-              <div class="field">
-                <label for="sub-open-time" style="font-size:12px;color:var(--ink-secondary)">Từ giờ (giờ : phút)</label>
-                <input class="input time-input" id="sub-open-time" type="time" required value="${escapeHtml(ui.draftSubmit.openTime)}">
-              </div>
-              <span class="hours-arrow" aria-hidden="true">→</span>
-              <div class="field">
-                <label for="sub-close-time" style="font-size:12px;color:var(--ink-secondary)">Đến giờ (giờ : phút)</label>
-                <input class="input time-input" id="sub-close-time" type="time" required value="${escapeHtml(ui.draftSubmit.closeTime)}">
-              </div>
-            </div>
+            <div class="hours-list" id="sub-hours-list"></div>
+            <button class="hours-add-btn" id="sub-add-hours" type="button">
+              <span aria-hidden="true" style="font-size:15px;line-height:1">＋</span> Thêm cung giờ
+            </button>
             <div class="hours-preview" id="sub-hours-preview"></div>
           </div>
         </div>
@@ -2078,50 +2206,31 @@ function renderSubmitView() {
   });
   syncVenueDependentUI();
 
-  const openTimeInput = root.querySelector('#sub-open-time');
-  const closeTimeInput = root.querySelector('#sub-close-time');
-  const hoursPreviewEl = root.querySelector('#sub-hours-preview');
+  const hoursEditor = mountTimeRangeEditor({
+    listEl: root.querySelector('#sub-hours-list'),
+    addBtn: root.querySelector('#sub-add-hours'),
+    previewEl: root.querySelector('#sub-hours-preview'),
+    idPrefix: 'sub',
+    getRanges: () => ui.draftSubmit.timeRanges,
+    setRanges: (next) => {
+      ui.draftSubmit.timeRanges = next;
+    },
+  });
 
-  function formatSlotsBadges(slotIds) {
-    return slotIds
-      .map((id) => {
-        const label = MEAL_SLOTS.find((m) => m.id === id)?.label || id;
-        return `<span class="badge badge-fresh">${label}</span>`;
-      })
-      .join('');
-  }
-
-  function syncHoursUI() {
-    const openH = parseTimeToHour(openTimeInput.value);
-    const closeH = parseTimeToHour(closeTimeInput.value);
-    if (openH === null || closeH === null) {
-      hoursPreviewEl.innerHTML = '<span>Vui lòng chọn đúng giờ mở cửa và đóng cửa.</span>';
-      return;
-    }
-    ui.draftSubmit.openTime = openTimeInput.value;
-    ui.draftSubmit.closeTime = closeTimeInput.value;
-    const inferred = inferMealSlotsFromHours(openH, closeH);
-    const extraNote = Math.abs(openH - closeH) < 0.001
-      ? '<span class="badge badge-gold">Mở 24/24</span>'
-      : closeH < openH
-        ? '<span class="badge badge-blue">Qua nửa đêm</span>'
-        : '';
-    hoursPreviewEl.innerHTML = `<span>Tự xếp vào khung giờ:</span> ${formatSlotsBadges(inferred)} ${extraNote}`;
-  }
-
-  openTimeInput?.addEventListener('input', syncHoursUI);
-  openTimeInput?.addEventListener('change', syncHoursUI);
-  closeTimeInput?.addEventListener('input', syncHoursUI);
-  closeTimeInput?.addEventListener('change', syncHoursUI);
   root.querySelectorAll('[data-hours-preset]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const [o, c] = btn.dataset.hoursPreset.split('-');
-      openTimeInput.value = o;
-      closeTimeInput.value = c;
-      syncHoursUI();
+      const next = btn.dataset.hoursPreset
+        .split('|')
+        .map((pair) => {
+          const [openTime, closeTime] = pair.split('-');
+          return { openTime, closeTime };
+        })
+        .filter((r) => r.openTime && r.closeTime);
+      if (!next.length) return;
+      ui.draftSubmit.timeRanges = next;
+      hoursEditor.renderRows();
     });
   });
-  syncHoursUI();
 
   root.querySelector('#submit-place-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2137,14 +2246,16 @@ function renderSubmitView() {
       foodListEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
-    const openHour = parseTimeToHour(openTimeInput.value);
-    const closeHour = parseTimeToHour(closeTimeInput.value);
-    if (openHour === null || closeHour === null) {
-      showToast('Hãy chọn giờ mở cửa và giờ đóng cửa hợp lệ!', 'warn');
-      openTimeInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const parsedHours = parseDraftTimeRanges(ui.draftSubmit.timeRanges);
+    if (!parsedHours.valid) {
+      showToast('Hãy chọn giờ mở cửa và giờ đóng cửa hợp lệ cho tất cả cung giờ!', 'warn');
+      root.querySelector(`#sub-open-${Math.max(0, parsedHours.invalidIndex)}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
-    const selectedSlots = inferMealSlotsFromHours(openHour, closeHour);
+    const timeRanges = parsedHours.ranges;
+    const openHour = timeRanges[0].openHour;
+    const closeHour = timeRanges[0].closeHour;
+    const selectedSlots = inferMealSlotsFromRanges(timeRanges);
     if (!ui.draftSubmit.coverImage) {
       showToast('Bắt buộc tải lên Ảnh bìa của quán (hiển thị chính)!', 'warn');
       uploadBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -2210,6 +2321,7 @@ function renderSubmitView() {
           distanceKm: 1.0,
           openHour,
           closeHour,
+          timeRanges,
           tags,
           coverImage,
           venueImage,
@@ -2244,8 +2356,7 @@ function renderSubmitView() {
     ui.draftSubmit = {
       venueType: 'food',
       selectedFoodTypes: [],
-      openTime: '06:30',
-      closeTime: '10:30',
+      timeRanges: [{ openTime: '06:30', closeTime: '10:30' }],
       coverImage: null,
       venueImage: null,
       venueImage2: null,
@@ -2662,18 +2773,11 @@ function renderAccountView() {
             </div>
           </div>
           <div class="hours-box">
-            <label for="own-open-time" style="margin:0;font-size:13px;font-weight:700">Giờ mở cửa → đóng cửa (tự xếp khung giờ)</label>
-            <div class="hours-row">
-              <div class="field">
-                <label for="own-open-time" style="font-size:12px;color:var(--ink-secondary)">Từ giờ</label>
-                <input class="input time-input" id="own-open-time" type="time" value="${formatHour(myPlace.openHour)}" ${canEditThisPlace ? '' : 'disabled'}>
-              </div>
-              <span class="hours-arrow" aria-hidden="true">→</span>
-              <div class="field">
-                <label for="own-close-time" style="font-size:12px;color:var(--ink-secondary)">Đến giờ</label>
-                <input class="input time-input" id="own-close-time" type="time" value="${formatHour(myPlace.closeHour)}" ${canEditThisPlace ? '' : 'disabled'}>
-              </div>
-            </div>
+            <label style="margin:0;font-size:13px;font-weight:700">Giờ mở cửa → đóng cửa (có thể thêm nhiều cung giờ)</label>
+            <div class="hours-list" id="own-hours-list"></div>
+            <button class="hours-add-btn" id="own-add-hours" type="button" ${canEditThisPlace ? '' : 'disabled'}>
+              <span aria-hidden="true" style="font-size:15px;line-height:1">＋</span> Thêm cung giờ
+            </button>
             <div class="hours-preview" id="own-hours-preview"></div>
           </div>
           <div class="field">
@@ -2705,31 +2809,21 @@ function renderAccountView() {
         </div>
       </div>`;
 
-    const ownOpenEl = body.querySelector('#own-open-time');
-    const ownCloseEl = body.querySelector('#own-close-time');
-    const ownPreviewEl = body.querySelector('#own-hours-preview');
-    function syncOwnHours() {
-      const o = parseTimeToHour(ownOpenEl.value);
-      const c = parseTimeToHour(ownCloseEl.value);
-      if (o === null || c === null) {
-        ownPreviewEl.innerHTML = '<span>Vui lòng chọn đúng giờ mở cửa và đóng cửa.</span>';
-        return;
-      }
-      const inferred = inferMealSlotsFromHours(o, c);
-      const extraNote = Math.abs(o - c) < 0.001
-        ? '<span class="badge badge-gold">Mở 24/24</span>'
-        : c < o
-          ? '<span class="badge badge-blue">Qua nửa đêm</span>'
-          : '';
-      ownPreviewEl.innerHTML = `<span>Tự xếp vào:</span> ${inferred
-        .map((id) => `<span class="badge badge-fresh">${MEAL_SLOTS.find((m) => m.id === id)?.label || id}</span>`)
-        .join('')} ${extraNote}`;
-    }
-    ownOpenEl?.addEventListener('input', syncOwnHours);
-    ownOpenEl?.addEventListener('change', syncOwnHours);
-    ownCloseEl?.addEventListener('input', syncOwnHours);
-    ownCloseEl?.addEventListener('change', syncOwnHours);
-    syncOwnHours();
+    let ownDraftRanges = getPlaceTimeRanges(myPlace).map((r) => ({
+      openTime: formatHour(r.openHour),
+      closeTime: formatHour(r.closeHour),
+    }));
+    mountTimeRangeEditor({
+      listEl: body.querySelector('#own-hours-list'),
+      addBtn: body.querySelector('#own-add-hours'),
+      previewEl: body.querySelector('#own-hours-preview'),
+      idPrefix: 'own',
+      disabled: !canEditThisPlace,
+      getRanges: () => ownDraftRanges,
+      setRanges: (next) => {
+        ownDraftRanges = next;
+      },
+    });
 
     body.querySelectorAll('[data-own-ft]').forEach((b) => {
       b.addEventListener('click', () => b.classList.toggle('active'));
@@ -2742,8 +2836,11 @@ function renderAccountView() {
       const btn = e.currentTarget;
       const reason = body.querySelector('#own-reason').value.trim();
       const phone = body.querySelector('#own-phone').value.trim();
-      const o = parseTimeToHour(ownOpenEl.value);
-      const c = parseTimeToHour(ownCloseEl.value);
+      const parsedHours = parseDraftTimeRanges(ownDraftRanges);
+      if (!parsedHours.valid) {
+        showToast('Hãy chọn đầy đủ giờ mở cửa và đóng cửa cho mọi cung giờ!', 'warn');
+        return;
+      }
       const parkingId = body.querySelector('#own-parking').value;
       const parkingObj = PARKING_OPTIONS.find((pk) => pk.id === parkingId) || PARKING_OPTIONS[0];
       const voucher = body.querySelector('#own-voucher').value.trim();
@@ -2761,12 +2858,11 @@ function renderAccountView() {
           parking: parkingObj.label,
           tags: nextTags,
           voucher,
+          timeRanges: parsedHours.ranges,
+          openHour: parsedHours.ranges[0].openHour,
+          closeHour: parsedHours.ranges[0].closeHour,
+          slots: inferMealSlotsFromRanges(parsedHours.ranges),
         };
-        if (o !== null && c !== null) {
-          updates.openHour = o;
-          updates.closeHour = c;
-          updates.slots = inferMealSlotsFromHours(o, c);
-        }
         if (selectedFt.length) updates.foodTypes = selectedFt;
         await updateCloudPlace(myPlace.id, updates);
         showToast('Đã lưu cập nhật quán lên Firebase!', 'success');
@@ -2825,7 +2921,7 @@ function renderAccountView() {
               <div class="row-main">
                 <div class="row-title">${escapeHtml(p.name)}</div>
                 <div class="row-sub">${getVenueTypeLabel(p.venueType)} · ${escapeHtml((p.foodTypes || []).map((id) => getFoodTypeLabel(id, s.customFoodTypes)).join(', ') || 'Chưa phân loại')} · ${escapeHtml(p.address || p.street)}${p.phone ? ` · SĐT: ${escapeHtml(p.phone)}` : ''} · ${formatPriceRange(p)} · Gửi bởi ${escapeHtml(p.submittedBy)}</div>
-                <div class="row-sub tabular" style="color:var(--jade);font-weight:700">Giờ mở: ${formatHour(p.openHour)} → ${formatHour(p.closeHour)} (Tự xếp: ${escapeHtml(slotText)})</div>
+                <div class="row-sub tabular" style="color:var(--jade);font-weight:700">Giờ mở: ${escapeHtml(formatOpenHours(p))} (Tự xếp: ${escapeHtml(slotText)})</div>
                 <div class="row-sub" style="color:var(--ink-primary)">${escapeHtml(p.reason)}</div>
                 <div class="admin-thumb-strip">
                   ${thumbs.map((t) => `<div class="admin-thumb-item"><img src="${t.src}" alt="${t.label} của ${escapeHtml(p.name)}"><span>${t.label}</span></div>`).join('')}
