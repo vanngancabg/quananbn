@@ -1,5 +1,14 @@
 import { formatOpenHours, isPlaceOpenNow } from './picker.js';
 
+function escapeHtml(str = '') {
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
 export function renderSwipeDeck(container, places, handlers) {
   if (!places.length) {
     container.innerHTML = `
@@ -37,39 +46,44 @@ export function renderSwipeDeck(container, places, handlers) {
     const next = places[index + 1];
     const open = isPlaceOpenNow(current);
     const addressText = (current.address || current.street || '').trim() || 'Đang cập nhật';
+    const safeName = escapeHtml(current.name);
+    const safeImage = escapeHtml(current.image || '');
+    const safeCuisine = escapeHtml(current.cuisine || 'Đang cập nhật');
+    const safeAddress = escapeHtml(addressText);
+    const safeDist = current._distanceLabel ? ` · ${escapeHtml(current._distanceLabel)}` : '';
 
     container.innerHTML = `
       <div class="swipe-wrap">
         <div class="swipe-deck">
           ${next ? `
             <div class="swipe-card behind" aria-hidden="true">
-              <div class="place-media" style="height:220px"><img src="${next.image}" alt=""></div>
-              <div class="place-body"><h3 class="place-title">${next.name}</h3></div>
+              <div class="place-media" style="height:220px"><img src="${escapeHtml(next.image || '')}" alt=""></div>
+              <div class="place-body"><h3 class="place-title">${escapeHtml(next.name)}</h3></div>
             </div>` : ''}
           <div class="swipe-card" id="active-swipe-card">
             <div class="swipe-stamp like" id="stamp-like">CHỐT!</div>
             <div class="swipe-stamp nope" id="stamp-nope">BỎ QUA</div>
             <div class="place-media" style="height:196px;flex-shrink:0">
-              <img src="${current.image}" alt="${current.name}">
+              <img src="${safeImage}" alt="${safeName}">
               <div class="place-media-top">
                 <span class="media-pill ${open ? 'open' : 'closed'}">${open ? 'Đang mở' : 'Ngoài giờ'}</span>
-                <span class="media-pill">${index + 1}/${places.length}</span>
+                <span class="media-pill">${index + 1}/${places.length}${safeDist}</span>
               </div>
             </div>
             <div class="place-body place-body-compact">
-              <h3 class="place-title">${current.name}</h3>
+              <h3 class="place-title">${safeName}</h3>
               <div class="place-basic-list">
                 <div class="place-basic-item">
                   <span class="place-basic-label">Giờ mở</span>
-                  <span class="place-basic-value tabular">${formatOpenHours(current)}</span>
+                  <span class="place-basic-value tabular">${escapeHtml(formatOpenHours(current))}</span>
                 </div>
                 <div class="place-basic-item">
                   <span class="place-basic-label">${current.venueType === 'drink' ? 'Đồ uống' : 'Món chính'}</span>
-                  <span class="place-basic-value">${current.cuisine || 'Đang cập nhật'}</span>
+                  <span class="place-basic-value">${safeCuisine}</span>
                 </div>
                 <div class="place-basic-item">
                   <span class="place-basic-label">Địa chỉ</span>
-                  <span class="place-basic-value">${addressText}</span>
+                  <span class="place-basic-value">${safeAddress}</span>
                 </div>
               </div>
               <div class="place-card-foot">
@@ -97,8 +111,10 @@ export function renderSwipeDeck(container, places, handlers) {
     let dragging = false;
 
     const cleanup = () => {
+      dragging = false;
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
 
     const commit = (dir) => {
@@ -138,14 +154,6 @@ export function renderSwipeDeck(container, places, handlers) {
       handlers.onDetail?.(current);
     });
 
-    const onDown = (e) => {
-      if (e.target.closest('button')) return;
-      dragging = true;
-      startX = e.clientX ?? e.touches?.[0]?.clientX ?? 0;
-      dx = 0;
-      card.classList.add('dragging');
-    };
-
     const onMove = (e) => {
       if (!dragging) return;
       const x = e.clientX ?? e.touches?.[0]?.clientX ?? 0;
@@ -158,7 +166,7 @@ export function renderSwipeDeck(container, places, handlers) {
 
     const onUp = () => {
       if (!dragging) return;
-      dragging = false;
+      cleanup();
       card.classList.remove('dragging');
       if (dx > 85) return commit('right');
       if (dx < -85) return commit('left');
@@ -167,9 +175,18 @@ export function renderSwipeDeck(container, places, handlers) {
       nopeStamp.style.opacity = '0';
     };
 
+    const onDown = (e) => {
+      if (e.target.closest('button')) return;
+      dragging = true;
+      startX = e.clientX ?? e.touches?.[0]?.clientX ?? 0;
+      dx = 0;
+      card.classList.add('dragging');
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    };
+
     card.addEventListener('pointerdown', onDown);
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
   }
 
   draw();

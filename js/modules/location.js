@@ -141,10 +141,13 @@ export function formatDistanceLabel(km) {
   return `${km.toFixed(1)} km`;
 }
 
-export function getCurrentGpsPosition() {
+export function getCurrentGpsPosition({ context = 'submit' } = {}) {
+  const isNearMe = context === 'nearme';
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) {
-      reject(new Error('Trình duyệt này không hỗ trợ lấy vị trí GPS. Bạn hãy dán link Google Maps nhé.'));
+      reject(new Error(isNearMe
+        ? 'Trình duyệt này không hỗ trợ GPS. Bạn vẫn có thể chọn khu vực thủ công nhé.'
+        : 'Trình duyệt này không hỗ trợ lấy vị trí GPS. Bạn hãy dán link Google Maps nhé.'));
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -160,9 +163,13 @@ export function getCurrentGpsPosition() {
       },
       (err) => {
         if (err.code === 1) {
-          reject(new Error('Bạn chưa cấp quyền vị trí. Hãy cho phép GPS hoặc mở Google Maps để copy link.'));
+          reject(new Error(isNearMe
+            ? 'Bạn chưa cấp quyền vị trí. Bạn vẫn có thể chọn khu vực thủ công nhé.'
+            : 'Bạn chưa cấp quyền vị trí. Hãy cho phép GPS hoặc mở Google Maps để copy link.'));
         } else {
-          reject(new Error('Không lấy được GPS lúc này. Bạn hãy dán link Google Maps thay thế nhé.'));
+          reject(new Error(isNearMe
+            ? 'Không lấy được GPS lúc này. Bạn vẫn có thể chọn khu vực thủ công nhé.'
+            : 'Không lấy được GPS lúc này. Bạn hãy dán link Google Maps thay thế nhé.'));
         }
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }

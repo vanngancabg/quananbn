@@ -134,14 +134,19 @@ export function watchFirebaseAuth(callback) {
 function sanitizeHttpsUrl(url = '', maxLen = 500) {
   const s = String(url || '').trim();
   if (!s || s.length > maxLen) return '';
-  return /^https:\/\//i.test(s) ? s : '';
+  if (!/^https:\/\//i.test(s)) return '';
+  return `https://${s.slice(8)}`;
 }
 
 function sanitizePlaceImage(val = '') {
   const s = String(val || '').trim();
   if (!s || s.length > 280000) return '';
-  if ((s.length <= 2000 && /^https:\/\//i.test(s)) || /^data:image\/(jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(s)) {
-    return s;
+  if (s.length <= 2000 && /^https:\/\//i.test(s)) {
+    return `https://${s.slice(8)}`;
+  }
+  const dataMatch = s.match(/^(data:image\/(?:jpeg|jpg|webp);base64,)([A-Za-z0-9+/=]+)$/i);
+  if (dataMatch) {
+    return `${dataMatch[1].toLowerCase()}${dataMatch[2]}`;
   }
   return '';
 }
@@ -800,7 +805,12 @@ export async function saveCloudAppConfig(cfg) {
     updatedAt: serverTimestamp(),
   };
   if ('contactZaloUrl' in cfg) {
-    payload.contactZaloUrl = sanitizeZaloUrl(cfg.contactZaloUrl);
+    const rawZalo = String(cfg.contactZaloUrl || '').trim();
+    const cleanZalo = sanitizeZaloUrl(rawZalo);
+    if (rawZalo && !cleanZalo) {
+      throw new Error('Link Zalo không hợp lệ (cần đúng dạng https://zalo.me/...).');
+    }
+    payload.contactZaloUrl = cleanZalo;
   }
   try {
     await setDoc(doc(db, 'config', 'app'), payload, { merge: true });

@@ -1,5 +1,14 @@
 import { formatPriceRange } from './picker.js';
 
+function escapeHtml(str = '') {
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
 /**
  * Chế độ 2 người cùng chọn (Vợ & Chồng / Cặp đôi).
  * Hai người lần lượt chọn nhanh cùng một tập quán ngay trên 1 máy (hoặc chia phòng online ở Giai đoạn 2).
@@ -42,20 +51,20 @@ export function renderCoupleMatch(container, places, handlers) {
 
         <div class="surface-card" style="max-width:440px;margin:0 auto;padding:0;overflow:hidden">
           <div class="place-media" style="aspect-ratio:4/3">
-            <img src="${p.image}" alt="${p.name}">
+            <img src="${escapeHtml(p.image || '')}" alt="${escapeHtml(p.name)}">
             <div class="place-media-top">
               <span class="media-pill">${person}</span>
               <span class="media-pill">${idx + 1}/${pool.length}</span>
             </div>
           </div>
           <div class="place-body">
-            <h3 class="place-title">${p.name}</h3>
+            <h3 class="place-title">${escapeHtml(p.name)}</h3>
             <div class="place-meta tabular">
-              <span>${p.street}</span>
-              ${p._distanceLabel ? `<span>• ${p._distanceLabel}</span>` : ''}
-              <span>• ${formatPriceRange(p)}</span>
+              <span>${escapeHtml(p.street || '')}</span>
+              ${p._distanceLabel ? `<span>• ${escapeHtml(p._distanceLabel)}</span>` : ''}
+              <span>• ${escapeHtml(formatPriceRange(p))}</span>
             </div>
-            <div class="place-reason">${p.reason}</div>
+            <div class="place-reason">${escapeHtml(p.reason || '')}</div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px">
               <button class="btn btn-secondary" id="couple-no">Chưa ưng</button>
               <button class="btn btn-jade" id="couple-yes">Thích quán này</button>
@@ -127,10 +136,10 @@ export function renderCoupleMatch(container, places, handlers) {
               (p) => `
             <div class="row-item">
               <div class="row-main">
-                <div class="row-title">${p.name}</div>
-                <div class="row-sub">${p.street} · ${formatPriceRange(p)}${p._distanceLabel ? ` · ${p._distanceLabel}` : ''}</div>
+                <div class="row-title">${escapeHtml(p.name)}</div>
+                <div class="row-sub">${escapeHtml(p.street || '')} · ${escapeHtml(formatPriceRange(p))}${p._distanceLabel ? ` · ${escapeHtml(p._distanceLabel)}` : ''}</div>
               </div>
-              <button class="btn btn-primary btn-sm couple-go" data-id="${p.id}">Chốt đi!</button>
+              <button class="btn btn-primary btn-sm couple-go" data-id="${escapeHtml(p.id)}">Chốt đi!</button>
             </div>`
             )
             .join('')}

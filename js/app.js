@@ -221,7 +221,7 @@ async function toggleNearMe() {
   ui.nearMeLoading = true;
   renderActiveView();
   try {
-    const pos = await getCurrentGpsPosition();
+    const pos = await getCurrentGpsPosition({ context: 'nearme' });
     ui.userLocation = { lat: pos.lat, lng: pos.lng };
     ui.filters.sortByNearest = true;
     showToast('Đã bật tìm quán gần bạn nhất! Tọa độ chỉ giữ tạm trên máy của bạn.', 'success');
@@ -1447,7 +1447,7 @@ function renderPickView() {
     </div>
 
     <p class="muted-foot">
-      Dữ liệu quán ngon &amp; bình luận tại <strong>${escapeHtml(area.ward)}</strong> được cộng đồng cùng đóng góp và đồng bộ trực tiếp trên <strong>Firebase</strong>. Biết quán ngon? Ghé mục <strong>Đóng góp</strong> để chia sẻ ngay!
+      Dữ liệu quán ngon &amp; bình luận ${area.id === ALL_AREAS_ID ? 'trên <strong>Bacninh.food</strong>' : `tại <strong>${escapeHtml(area.ward)}</strong>`} được cộng đồng cùng đóng góp và đồng bộ trực tiếp trên <strong>Firebase</strong>. Biết quán ngon? Ghé mục <strong>Đóng góp</strong> để chia sẻ ngay!
     </p>
   `;
 
@@ -1578,7 +1578,7 @@ function renderPickView() {
       } else if (totalApprovedInArea === 0) {
         stage.innerHTML = `
           <div class="empty-state">
-            <h3>Sẵn sàng đón quán ngon đầu tiên tại ${escapeHtml(area.ward)}!</h3>
+            <h3>${area.id === ALL_AREAS_ID ? 'Sẵn sàng đón quán ngon đầu tiên!' : `Sẵn sàng đón quán ngon đầu tiên tại ${escapeHtml(area.ward)}!`}</h3>
             <p>Web đã chính thức đi vào hoạt động với dữ liệu sạch. Hãy đóng góp quán quen đầu tiên của bạn cho cộng đồng nhé.</p>
             <button class="btn btn-primary" id="stage-first-submit" type="button">Đóng góp quán đầu tiên</button>
           </div>`;
@@ -1750,7 +1750,7 @@ function renderExploreView() {
       : !ui.cloudPlacesLoaded
         ? `<div class="empty-state"><h3>Đang tải danh sách quán...</h3><p>Đang đồng bộ dữ liệu trực tiếp từ Firebase.</p></div>`
         : s.places.filter((p) => p.status === 'approved' && (!s.currentAreaId || s.currentAreaId === ALL_AREAS_ID || p.areaId === s.currentAreaId)).length === 0
-          ? `<div class="empty-state"><h3>Chưa có quán nào tại ${escapeHtml(area.ward)}</h3><p>Hãy là người đầu tiên đóng góp quán ngon thật kèm ảnh &amp; ghim Maps cho cộng đồng!</p><button class="btn btn-primary" id="explore-to-submit" type="button">Đóng góp quán đầu tiên</button></div>`
+          ? `<div class="empty-state"><h3>${area.id === ALL_AREAS_ID ? 'Chưa có quán nào trên Bacninh.food' : `Chưa có quán nào tại ${escapeHtml(area.ward)}`}</h3><p>Hãy là người đầu tiên đóng góp quán ngon thật kèm ảnh &amp; ghim Maps cho cộng đồng!</p><button class="btn btn-primary" id="explore-to-submit" type="button">Đóng góp quán đầu tiên</button></div>`
           : `<div class="empty-state"><h3>Không tìm thấy quán phù hợp</h3><p>Thử đổi từ khóa hoặc đóng góp quán mới bạn biết cho cộng đồng!</p><button class="btn btn-primary btn-sm" id="explore-to-submit" type="button">Đóng góp quán mới</button></div>`}
   `;
 
@@ -2019,7 +2019,7 @@ function renderSubmitView() {
               <label style="margin:0">Giờ phục vụ của quán (có thể thêm nhiều cung giờ) *</label>
               <div class="hours-presets">
                 <button class="chip" type="button" data-hours-preset="06:00-10:30" style="padding:4px 9px;font-size:11.5px">Sáng</button>
-                <button class="chip" type="button" data-hours-preset="06:00-10:00|16:30-21:30" style="padding:4px 9px;font-size:11.5px">Sáng + Tối</button>
+                <button class="chip" type="button" data-hours-preset="06:00-10:00|17:00-21:00" style="padding:4px 9px;font-size:11.5px">Sáng + Tối</button>
                 <button class="chip" type="button" data-hours-preset="07:00-22:00" style="padding:4px 9px;font-size:11.5px">Cả ngày</button>
                 <button class="chip" type="button" data-hours-preset="00:00-00:00" style="padding:4px 9px;font-size:11.5px">Mở 24/24</button>
               </div>
