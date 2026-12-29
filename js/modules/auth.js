@@ -1,4 +1,4 @@
-import { updateState, saveActiveUserPersonalData } from '../services/store.js';
+import { updateState, saveActiveUserPersonalData } from '../services/store.js?v=20261229c';
 
 /**
  * Phiên làm việc gắn trực tiếp với Firebase Auth (Google Sign-In).

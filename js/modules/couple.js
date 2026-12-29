@@ -1,4 +1,4 @@
-import { formatPriceRange } from './picker.js';
+import { formatPriceRange } from './picker.js?v=20261229c';
 
 function escapeHtml(str = '') {
   return String(str)

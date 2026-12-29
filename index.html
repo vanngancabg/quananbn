@@ -15,16 +15,16 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/tokens.css">
-  <link rel="stylesheet" href="./css/base.css">
-  <link rel="stylesheet" href="./css/components.css">
+  <link rel="stylesheet" href="./css/tokens.css?v=20261229c">
+  <link rel="stylesheet" href="./css/base.css?v=20261229c">
+  <link rel="stylesheet" href="./css/components.css?v=20261229c">
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand-group">
         <div class="brand-logo" aria-hidden="true">
-          <img src="./assets/icon-192.svg" alt="" width="38" height="38">
+          <img src="./assets/icon-192.svg?v=2" alt="" width="38" height="38">
         </div>
         <div class="brand-title-wrap">
           <div class="brand-name">Ăn gì hôm nay</div>
@@ -44,16 +44,18 @@
       </nav>
 
       <div class="topbar-right">
-        <button class="role-chip" id="btn-role-chip" type="button" title="Xem hoặc đổi vai trò trải nghiệm">
+        <button class="role-chip" id="btn-role-chip" type="button" title="Đăng nhập Google">
           <span class="dot"></span>
-          <span id="role-chip-label">TK Thường</span>
+          <span id="role-chip-label">Đăng nhập</span>
         </button>
       </div>
     </div>
   </header>
 
   <main class="app-main">
-    <section class="view active" id="view-pick" aria-label="Chọn quán nhanh"></section>
+    <section class="view active" id="view-pick" aria-label="Chọn quán nhanh">
+      <div class="empty-state" style="margin-top:24px"><p>Đang tải dữ liệu Bacninh.food...</p></div>
+    </section>
     <section class="view" id="view-explore" aria-label="Khám phá danh sách quán"></section>
     <section class="view" id="view-submit" aria-label="Đóng góp quán mới"></section>
     <section class="view" id="view-vip" aria-label="Gói VIP và quyền lợi"></section>
@@ -114,6 +116,6 @@
 
   <div class="toast-container" id="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="./js/app.js?v=20261229b"></script>
+  <script type="module" src="./js/app.js?v=20261229c"></script>
 </body>
 </html>

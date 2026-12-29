@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, FOOD_TYPES } from '../config.js';
+import { DEFAULT_CONFIG, FOOD_TYPES } from '../config.js?v=20261229c';
 
 const STORAGE_KEY = 'angihomnay_state_v1';
 const SCHEMA_VERSION = 7;

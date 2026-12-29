@@ -16,7 +16,7 @@ import {
   getVenueTypeLabel,
   normalizeDeliveryMode,
   getDeliveryModeMeta,
-} from './config.js';
+} from './config.js?v=20261229c';
 import {
   getState,
   updateState,
@@ -31,8 +31,8 @@ import {
   getCurrentAccount,
   saveActiveUserPersonalData,
   loadUserPersonalData,
-} from './services/store.js';
-import { clearLocalSession } from './modules/auth.js';
+} from './services/store.js?v=20261229c';
+import { clearLocalSession } from './modules/auth.js?v=20261229c';
 import {
   ALL_OPEN_DAYS,
   MAX_OPEN_HOURS_RANGES,
@@ -53,18 +53,18 @@ import {
   isPlaceOpenNow,
   parseTimeToHour,
   inferMealSlotsFromRanges,
-} from './modules/picker.js';
-import { MAX_PLACE_PHOTOS, compressImageFile } from './modules/image-upload.js';
+} from './modules/picker.js?v=20261229c';
+import { MAX_PLACE_PHOTOS, compressImageFile } from './modules/image-upload.js?v=20261229c';
 import {
   buildMapsExploreUrl,
   formatDistanceLabel,
   getCurrentGpsPosition,
   getPlaceDistanceKm,
   parseGoogleMapsInput,
-} from './modules/location.js';
-import { LuckyWheel } from './modules/wheel.js';
-import { renderSwipeDeck } from './modules/swipe.js';
-import { renderCoupleMatch } from './modules/couple.js';
+} from './modules/location.js?v=20261229c';
+import { LuckyWheel } from './modules/wheel.js?v=20261229c';
+import { renderSwipeDeck } from './modules/swipe.js?v=20261229c';
+import { renderCoupleMatch } from './modules/couple.js?v=20261229c';
 import {
   isFirebaseSignedIn,
   isFirebaseAdminUser,
@@ -100,7 +100,7 @@ import {
   deleteCloudFeedback,
   subscribeAppConfig,
   saveCloudAppConfig,
-} from './services/firebase.js';
+} from './services/firebase.js?v=20261229c';
 
 const GOOGLE_ICON_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.6 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.2.8 3.9 1.5l2.6-2.5C16.8 3.4 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.8 9.1-9.2 0-.6-.1-1.1-.2-1.6H12z"/><path fill="#4285F4" d="M21.1 12.3c0-.6-.1-1.1-.2-1.6H12v3.9h5.5c-.2 1-1 2.4-2.4 3.2l3.1 2.4c1.8-1.7 2.9-4.2 2.9-7.9z"/><path fill="#FBBC05" d="M6 12c0-.7.1-1.4.4-2.1L3.3 7.5C2.8 8.8 2.5 10.4 2.5 12s.3 3.2.8 4.5l3.1-2.4c-.3-.7-.4-1.4-.4-2.1z"/><path fill="#34A853" d="M12 21.5c2.6 0 4.8-.9 6.4-2.4l-3.1-2.4c-.9.6-2 1-3.3 1-2.5 0-4.7-1.7-5.5-4L3.3 16c1.6 3.2 4.9 5.5 8.7 5.5z"/></svg>`;
 
