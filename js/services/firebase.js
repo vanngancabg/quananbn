@@ -702,6 +702,75 @@ export function subscribeAreaRequestsForAdmin(onUpdate, onError) {
   );
 }
 
+/* ==================== FEEDBACKS ==================== */
+export async function createCloudFeedback({ topic, message }) {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Vui lòng đăng nhập bằng Google để gửi góp ý.');
+  const allowedTopics = ['feature', 'bug', 'owner', 'copyright', 'other'];
+  const cleanTopic = allowedTopics.includes(topic) ? topic : 'feature';
+  const cleanMessage = String(message || '').trim().slice(0, 1000);
+  if (cleanMessage.length < 5) {
+    throw new Error('Vui lòng nhập nội dung góp ý tối thiểu 5 ký tự.');
+  }
+  try {
+    await addDoc(collection(db, 'feedbacks'), {
+      topic: cleanTopic,
+      message: cleanMessage,
+      userId: user.uid,
+      authorName: safeDisplayName(user.displayName),
+      status: 'open',
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.CREATE, 'feedbacks');
+  }
+}
+
+export function subscribeFeedbacksForAdmin(onUpdate, onError) {
+  const q = query(collection(db, 'feedbacks'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => {
+          const data = d.data() || {};
+          return { id: d.id, ...data, createdAt: toMs(data.createdAt) };
+        })
+        .sort((a, b) => b.createdAt - a.createdAt);
+      onUpdate(list);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, 'feedbacks');
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function resolveCloudFeedback(feedbackId) {
+  try {
+    await updateDoc(doc(db, 'feedbacks', feedbackId), {
+      status: 'resolved',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.UPDATE, `feedbacks/${feedbackId}`);
+  }
+}
+
+export async function deleteCloudFeedback(feedbackId) {
+  try {
+    await deleteDoc(doc(db, 'feedbacks', feedbackId));
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.DELETE, `feedbacks/${feedbackId}`);
+  }
+}
+
+function sanitizeZaloUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  return /^https:\/\/zalo\.me\/[A-Za-z0-9._-]{3,80}$/.test(s) ? s : '';
+}
+
 /* ==================== APP CONFIG ==================== */
 export function subscribeAppConfig(onUpdate) {
   return onSnapshot(
@@ -730,6 +799,9 @@ export async function saveCloudAppConfig(cfg) {
     customFoodTypes: Array.isArray(cfg.customFoodTypes) ? cfg.customFoodTypes.slice(0, 60) : [],
     updatedAt: serverTimestamp(),
   };
+  if ('contactZaloUrl' in cfg) {
+    payload.contactZaloUrl = sanitizeZaloUrl(cfg.contactZaloUrl);
+  }
   try {
     await setDoc(doc(db, 'config', 'app'), payload, { merge: true });
   } catch (err) {

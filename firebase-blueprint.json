@@ -116,9 +116,24 @@
       "description": "Đề xuất mở rộng khu vực mới từ cộng đồng.",
       "type": "object"
     },
+    "Feedback": {
+      "title": "Feedback",
+      "description": "Góp ý, báo lỗi, liên hệ chủ quán hoặc yêu cầu gỡ nội dung từ thành viên Google.",
+      "type": "object",
+      "properties": {
+        "topic": { "type": "string", "enum": ["feature", "bug", "owner", "copyright", "other"] },
+        "message": { "type": "string", "maxLength": 1000 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["topic", "message", "userId", "authorName", "status", "createdAt"]
+    },
     "AppConfig": {
       "title": "AppConfig",
-      "description": "Cấu hình chung toàn hệ thống (Free Launch Mode, giá VIP dự kiến, cờ tính năng, loại món tự thêm).",
+      "description": "Cấu hình chung toàn hệ thống (Free Launch Mode, giá VIP dự kiến, cờ tính năng, loại món tự thêm, link Zalo liên hệ).",
       "type": "object"
     }
   },
@@ -131,6 +146,7 @@
     "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" } },
     "/reports/{reportId}": { "schema": { "$ref": "#/entities/Report" } },
     "/areaRequests/{reqId}": { "schema": { "$ref": "#/entities/AreaRequest" } },
+    "/feedbacks/{feedbackId}": { "schema": { "$ref": "#/entities/Feedback" } },
     "/config/app": { "schema": { "$ref": "#/entities/AppConfig" } }
   }
 }

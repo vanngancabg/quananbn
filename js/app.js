@@ -81,6 +81,10 @@ import {
   resolveCloudReport,
   createCloudAreaRequest,
   subscribeAreaRequestsForAdmin,
+  createCloudFeedback,
+  subscribeFeedbacksForAdmin,
+  resolveCloudFeedback,
+  deleteCloudFeedback,
   subscribeAppConfig,
   saveCloudAppConfig,
 } from './services/firebase.js';
@@ -97,10 +101,11 @@ const ui = {
   cloudUsers: [],
   cloudReports: [],
   cloudAreaRequests: [],
+  cloudFeedbacks: [],
   cloudPlacesLoaded: false,
   cloudStatus: 'connecting', // connecting | live | offline
   openDetailPlaceId: null,
-  adminTab: 'pending', // pending | users | config | logs
+  adminTab: 'pending', // pending | feedbacks | users | config
   moreFiltersOpen: false,
   wheelRerollsUsed: 0,
   wheelResult: null,
@@ -2885,17 +2890,19 @@ function renderAccountView() {
     const approvedCount = s.places.filter((p) => p.status === 'approved').length;
     const pendingPlaces = s.places.filter((p) => p.status === 'pending');
     const openReports = ui.cloudReports.filter((r) => r.status !== 'resolved');
+    const openFeedbacks = ui.cloudFeedbacks.filter((f) => f.status !== 'resolved');
 
     body.innerHTML = `
       <div class="stat-grid">
         <div class="stat-card"><div class="stat-num tabular">${approvedCount}</div><div class="stat-label">Quán đang hiển thị</div></div>
         <div class="stat-card"><div class="stat-num tabular">${pendingPlaces.length}</div><div class="stat-label">Bài chờ duyệt</div></div>
         <div class="stat-card"><div class="stat-num tabular">${openReports.length}</div><div class="stat-label">Báo sai chờ xử lý</div></div>
-        <div class="stat-card"><div class="stat-num tabular">${ui.cloudAreaRequests.length}</div><div class="stat-label">Đề xuất khu vực</div></div>
+        <div class="stat-card"><div class="stat-num tabular">${openFeedbacks.length}</div><div class="stat-label">Góp ý chưa đọc</div></div>
       </div>
 
       <div class="subtabs">
         <button class="subtab ${ui.adminTab === 'pending' ? 'active' : ''}" data-adtab="pending" type="button">Duyệt bài (${pendingPlaces.length})</button>
+        <button class="subtab ${ui.adminTab === 'feedbacks' ? 'active' : ''}" data-adtab="feedbacks" type="button">Góp ý (${openFeedbacks.length})</button>
         <button class="subtab ${ui.adminTab === 'users' ? 'active' : ''}" data-adtab="users" type="button">Người dùng (${ui.cloudUsers.length})</button>
         <button class="subtab ${ui.adminTab === 'config' ? 'active' : ''}" data-adtab="config" type="button">Cấu hình &amp; Sao lưu</button>
       </div>
@@ -3000,6 +3007,57 @@ function renderAccountView() {
           }
         });
       });
+    } else if (ui.adminTab === 'feedbacks') {
+      const fbHtml = ui.cloudFeedbacks.length
+        ? `<div class="stack-list">${ui.cloudFeedbacks
+            .map((f) => {
+              const topicLabel = FEEDBACK_TOPICS.find((t) => t.id === f.topic)?.label || 'Góp ý khác';
+              const createdText = f.createdAt ? formatDateVi(f.createdAt) : '';
+              return `
+            <div class="row-item" style="align-items:flex-start">
+              <div class="row-main">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px">
+                  <span class="badge ${f.status === 'resolved' ? 'badge-fresh' : 'badge-gold'}">${f.status === 'resolved' ? 'Đã xử lý' : 'Mới'}</span>
+                  <span class="badge badge-neutral">${escapeHtml(topicLabel)}</span>
+                  <span class="row-sub tabular">${escapeHtml(createdText)}</span>
+                </div>
+                <div class="row-title" style="font-size:13.5px;font-weight:700">${escapeHtml(f.authorName || 'Thành viên')}</div>
+                <div class="row-sub" style="color:var(--ink-primary);white-space:pre-line;margin-top:4px">${escapeHtml(f.message)}</div>
+              </div>
+              <div style="display:flex;gap:6px;flex-direction:column">
+                ${f.status !== 'resolved' ? `<button class="btn btn-jade btn-sm adm-fb-resolve" data-id="${f.id}" type="button">Đã xử lý</button>` : ''}
+                <button class="btn btn-danger-soft btn-sm adm-fb-delete" data-id="${f.id}" type="button">Xóa</button>
+              </div>
+            </div>`;
+            })
+            .join('')}</div>`
+        : `<div class="empty-state"><h3>Chưa có góp ý nào</h3><p>Góp ý từ cộng đồng gửi trực tiếp trên web sẽ hiển thị tại đây.</p></div>`;
+      inner.innerHTML = fbHtml;
+
+      inner.querySelectorAll('.adm-fb-resolve').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          try {
+            await resolveCloudFeedback(btn.dataset.id);
+            showToast('Đã đánh dấu góp ý là đã xử lý.', 'success');
+          } catch (err) {
+            btn.disabled = false;
+            showToast(err.message || 'Không cập nhật được góp ý.', 'warn');
+          }
+        });
+      });
+      inner.querySelectorAll('.adm-fb-delete').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          try {
+            await deleteCloudFeedback(btn.dataset.id);
+            showToast('Đã xóa góp ý.', 'info');
+          } catch (err) {
+            btn.disabled = false;
+            showToast(err.message || 'Không xóa được góp ý.', 'warn');
+          }
+        });
+      });
     } else if (ui.adminTab === 'users') {
       inner.innerHTML = `
         <p style="font-size:13px;color:var(--ink-secondary);margin-bottom:10px">Admin có thể cấp hoặc thu hồi quyền <strong>Thổ địa (tài khoản uy tín)</strong> để đăng quán thẳng không chờ duyệt.</p>
@@ -3052,6 +3110,11 @@ function renderAccountView() {
               <input class="input tabular" id="cfg-vip-price" type="number" step="1000" value="${s.config.vipPlans[0].price}">
             </div>
           </div>
+          <div class="field">
+            <label for="cfg-zalo-url">Link Zalo liên hệ (chỉ hiện biểu tượng, không in số ra web)</label>
+            <input class="input" id="cfg-zalo-url" type="url" maxlength="120" value="${escapeHtml(getZaloContactUrl())}" placeholder="https://zalo.me/...">
+            <span class="field-hint">Để trống nếu muốn tạm ẩn nút Zalo ở chân trang và bảng Liên hệ.</span>
+          </div>
           <div class="chip-row">
             <button class="chip ${s.config.featureFlags.freeLaunchMode ? 'active' : ''}" id="flag-free-launch" type="button">Mở Free VIP &amp; Chủ quán</button>
             <button class="chip ${s.config.featureFlags.swipeMode ? 'active' : ''}" id="flag-swipe" type="button">Bật Vuốt thẻ</button>
@@ -3077,6 +3140,11 @@ function renderAccountView() {
         const btn = e.currentTarget;
         const days = Math.max(1, Number(inner.querySelector('#cfg-days').value) || 7);
         const vipPrice = Math.max(0, Number(inner.querySelector('#cfg-vip-price').value) || 29000);
+        const contactZaloUrl = inner.querySelector('#cfg-zalo-url').value.trim();
+        if (contactZaloUrl && !/^https:\/\/zalo\.me\/[A-Za-z0-9._-]{3,80}$/.test(contactZaloUrl)) {
+          showToast('Link Zalo cần đúng dạng https://zalo.me/... (hoặc để trống để ẩn).', 'warn');
+          return;
+        }
         const freeLaunchMode = inner.querySelector('#flag-free-launch').classList.contains('active');
         const swipeMode = inner.querySelector('#flag-swipe').classList.contains('active');
         const coupleMatch = inner.querySelector('#flag-couple').classList.contains('active');
@@ -3091,6 +3159,7 @@ function renderAccountView() {
             swipeMode,
             coupleMatch,
             ownerPortal,
+            contactZaloUrl,
             customFoodTypes: s.customFoodTypes || [],
           });
           showToast('Đã lưu cấu hình lên Firebase cho mọi người dùng!', 'success');
@@ -3113,6 +3182,205 @@ function renderAccountView() {
       });
     }
   }
+}
+
+const FEEDBACK_TOPICS = [
+  { id: 'feature', label: 'Góp ý tính năng' },
+  { id: 'bug', label: 'Báo lỗi web' },
+  { id: 'owner', label: 'Hợp tác / Chủ quán' },
+  { id: 'copyright', label: 'Yêu cầu gỡ / sửa nội dung' },
+  { id: 'other', label: 'Ý kiến khác' },
+];
+
+function getZaloContactUrl() {
+  const url = String(getState().config?.contact?.zaloUrl ?? 'https://zalo.me/0936559126').trim();
+  return /^https:\/\/zalo\.me\/[A-Za-z0-9._-]{3,80}$/.test(url) ? url : '';
+}
+
+function syncFooterUI() {
+  const yearEl = document.getElementById('footer-year');
+  if (yearEl) yearEl.textContent = String(new Date().getFullYear());
+  const zaloEl = document.getElementById('footer-zalo-link');
+  const zaloUrl = getZaloContactUrl();
+  if (zaloEl) {
+    if (zaloUrl) {
+      zaloEl.href = zaloUrl;
+      zaloEl.hidden = false;
+    } else {
+      zaloEl.hidden = true;
+    }
+  }
+}
+
+function openFeedbackModal(defaultTopic = 'feature') {
+  const s = getState();
+  const zaloUrl = getZaloContactUrl();
+  const isLoggedIn = s.currentRole !== 'guest';
+
+  openModal(`
+    <div class="modal-head">
+      <h3 class="modal-title">Liên hệ &amp; Góp ý</h3>
+      <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
+    </div>
+    <div class="form-grid">
+      ${zaloUrl ? `
+        <a class="contact-zalo-card" href="${escapeHtml(zaloUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Mở Zalo nhắn tin góp ý">
+          <span class="contact-zalo-left">
+            <span class="zalo-icon" aria-hidden="true">Z</span>
+            <span class="contact-zalo-meta">
+              <strong>Nhắn trực tiếp qua Zalo</strong>
+              <span>Bấm để mở ứng dụng Zalo (không công khai SĐT)</span>
+            </span>
+          </span>
+          <span aria-hidden="true" style="font-size:18px;font-weight:800">›</span>
+        </a>` : ''}
+
+      <div class="divider" style="margin:2px 0"></div>
+      <h4 style="font-size:14.5px;font-weight:800;margin:0">Gửi góp ý trực tiếp trên web</h4>
+
+      ${isLoggedIn ? `
+        <form id="feedback-form" class="form-grid">
+          <div class="field">
+            <label for="fb-topic">Chủ đề</label>
+            <select class="select" id="fb-topic">
+              ${FEEDBACK_TOPICS.map((t) => `<option value="${t.id}" ${t.id === defaultTopic ? 'selected' : ''}>${escapeHtml(t.label)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="fb-message">Nội dung góp ý *</label>
+            <textarea class="textarea" id="fb-message" rows="4" minlength="5" maxlength="1000" required placeholder="Mô tả ý tưởng, lỗi bạn gặp phải hoặc đường dẫn quán cần chỉnh sửa / gỡ bỏ..."></textarea>
+            <span class="field-hint">Chỉ quản trị viên Bacninh.food xem được góp ý này (tối thiểu 5 ký tự).</span>
+          </div>
+          <button class="btn btn-primary btn-block" id="fb-submit-btn" type="submit">Gửi góp ý cho Bacninh.food</button>
+        </form>
+      ` : `
+        <div class="preview-note" style="flex-direction:column;align-items:flex-start;gap:10px">
+          <span>Để hạn chế tin rác, vui lòng <strong>đăng nhập Google</strong> trước khi gửi góp ý trực tiếp trên web (hoặc nhắn nhanh qua nút Zalo ở trên).</span>
+          <button class="btn btn-primary btn-sm" id="fb-go-login" type="button">Đăng nhập Google để gửi góp ý</button>
+        </div>
+      `}
+    </div>
+  `);
+
+  document.getElementById('fb-go-login')?.addEventListener('click', () => {
+    closeModal();
+    ui.authError = '';
+    switchView('account');
+  });
+
+  document.getElementById('feedback-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById('fb-submit-btn');
+    const topic = document.getElementById('fb-topic').value;
+    const message = document.getElementById('fb-message').value.trim();
+    if (message.length < 5) {
+      showToast('Vui lòng nhập nội dung góp ý tối thiểu 5 ký tự.', 'warn');
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'Đang gửi...';
+    try {
+      await createCloudFeedback({ topic, message });
+      closeModal();
+      showToast('Cảm ơn bạn! Đã gửi góp ý tới Bacninh.food.', 'success');
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = 'Gửi góp ý cho Bacninh.food';
+      showToast(err.message || 'Không gửi được góp ý lúc này.', 'warn');
+    }
+  });
+}
+
+function openLegalModal(kind) {
+  const year = new Date().getFullYear();
+  if (kind === 'feedback') {
+    openFeedbackModal('feature');
+    return;
+  }
+
+  let title = '';
+  let html = '';
+  if (kind === 'terms') {
+    title = 'Điều khoản sử dụng';
+    html = `
+      <div class="legal-content">
+        <p>Chào mừng bạn đến với <strong>Bacninh.food</strong> — ứng dụng web cộng đồng <em>Ăn gì hôm nay</em> giúp mọi người chọn quán ăn ngon nhanh chóng và khách quan.</p>
+        <div>
+          <h4>1. Nội dung do cộng đồng đóng góp</h4>
+          <ul>
+            <li>Thông tin quán (giờ mở cửa, giá tham khảo, địa chỉ, ảnh thực tế) và đánh giá/bình luận do người dùng tự nguyện chia sẻ.</li>
+            <li>Người đăng cam kết cung cấp thông tin trung thực, tôn trọng trải nghiệm thực tế, không đăng spam, quảng cáo rác hay ngôn từ xúc phạm.</li>
+          </ul>
+        </div>
+        <div>
+          <h4>2. Quyền kiểm duyệt</h4>
+          <ul>
+            <li>Quản trị viên <strong>Bacninh.food</strong> có quyền duyệt, chỉnh sửa hoặc gỡ bỏ bài viết/hình ảnh/bình luận sai sự thật, vi phạm pháp luật hoặc gây hiểu nhầm mà không cần báo trước.</li>
+          </ul>
+        </div>
+        <div>
+          <h4>3. Miễn trừ trách nhiệm</h4>
+          <p>Giá bán, thực đơn và giờ phục vụ của quán có thể thay đổi theo thực tế. Bacninh.food chỉ đóng vai trò gợi ý tham khảo và luôn khuyến khích bạn kiểm tra lại trước khi di chuyển.</p>
+        </div>
+        <div class="legal-updated">Bản quyền © ${year} <strong>Bacninh.food</strong> · Cập nhật lần cuối: 12/${year}.</div>
+      </div>`;
+  } else if (kind === 'privacy') {
+    title = 'Chính sách bảo mật';
+    html = `
+      <div class="legal-content">
+        <p><strong>Bacninh.food</strong> tôn trọng quyền riêng tư của bạn và chỉ thu thập tối thiểu dữ liệu cần thiết để vận hành tính năng cộng đồng.</p>
+        <div>
+          <h4>1. Thông tin đăng nhập</h4>
+          <ul>
+            <li>Hệ thống sử dụng <strong>Google Sign-In (Firebase Authentication)</strong>. Chúng tôi không bao giờ thấy hoặc lưu mật khẩu Google của bạn.</li>
+            <li>Chỉ lưu tên hiển thị, ảnh đại diện (từ Google) và vai trò tài khoản để gắn tên khi bạn đóng góp quán hoặc bình luận.</li>
+          </ul>
+        </div>
+        <div>
+          <h4>2. Dữ liệu bạn chia sẻ</h4>
+          <ul>
+            <li>Bài đóng góp quán, ảnh quán và bình luận đánh giá được hiển thị công khai sau khi hợp lệ.</li>
+            <li>Góp ý gửi qua mục <strong>Liên hệ &amp; Góp ý</strong> chỉ hiển thị riêng cho quản trị viên Bacninh.food.</li>
+            <li>Lịch sử ăn uống và danh sách quán yêu thích được lưu cục bộ trên thiết bị của bạn để phục vụ tính năng chống ngán.</li>
+          </ul>
+        </div>
+        <div>
+          <h4>3. Cam kết bảo mật</h4>
+          <p>Chúng tôi không bán, cho thuê hoặc chia sẻ trái phép thông tin người dùng cho bên thứ ba. Bạn có thể tự sửa/xóa bình luận của mình bất cứ lúc nào.</p>
+        </div>
+        <div class="legal-updated">Bản quyền © ${year} <strong>Bacninh.food</strong> · Cập nhật lần cuối: 12/${year}.</div>
+      </div>`;
+  } else {
+    title = 'Bản quyền & Gỡ nội dung';
+    html = `
+      <div class="legal-content">
+        <p>© ${year} <strong>Bacninh.food</strong>. Giao diện, mã nguồn, logo và cấu trúc dữ liệu của website thuộc quyền quản lý của <strong>Bacninh.food</strong>.</p>
+        <div>
+          <h4>1. Hình ảnh &amp; thông tin quán</h4>
+          <ul>
+            <li>Ảnh và mô tả quán ăn trên hệ thống do cộng đồng địa phương hoặc chủ quán trực tiếp tải lên nhằm mục đích giới thiệu quán.</li>
+            <li>Chúng tôi luôn tôn trọng quyền tác giả và quyền hình ảnh của cá nhân, chủ quán.</li>
+          </ul>
+        </div>
+        <div>
+          <h4>2. Yêu cầu chỉnh sửa hoặc gỡ bỏ</h4>
+          <p>Nếu bạn là chủ quán hoặc chủ sở hữu hình ảnh và muốn cập nhật thông tin, đính chính bản quyền hoặc gỡ bỏ nội dung khỏi <strong>Bacninh.food</strong>, vui lòng liên hệ trực tiếp — chúng tôi sẽ xử lý sớm nhất.</p>
+        </div>
+        <button class="btn btn-primary btn-block" id="legal-open-takedown" type="button">Gửi yêu cầu chỉnh sửa / gỡ nội dung</button>
+      </div>`;
+  }
+
+  openModal(`
+    <div class="modal-head">
+      <h3 class="modal-title">${title}</h3>
+      <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
+    </div>
+    ${html}
+  `);
+
+  document.getElementById('legal-open-takedown')?.addEventListener('click', () => {
+    openFeedbackModal('copyright');
+  });
 }
 
 function renderActiveView() {
@@ -3153,13 +3421,16 @@ function refreshChrome() {
   }
 
   const pending = s.places.filter((p) => p.status === 'pending').length;
+  const openFeedbacks = ui.cloudFeedbacks.filter((f) => f.status !== 'resolved').length;
+  const totalBadge = pending + openFeedbacks;
   const badge = document.getElementById('admin-pending-badge');
-  if (s.currentRole === 'admin' && pending > 0) {
+  if (s.currentRole === 'admin' && totalBadge > 0) {
     badge.style.display = 'grid';
-    badge.textContent = String(pending);
+    badge.textContent = String(totalBadge);
   } else {
     badge.style.display = 'none';
   }
+  syncFooterUI();
 }
 
 let unsubPlaces = null;
@@ -3186,6 +3457,9 @@ function applyCloudPlaces(list) {
 function init() {
   document.querySelectorAll('[data-nav]').forEach((b) => {
     b.addEventListener('click', () => switchView(b.dataset.nav));
+  });
+  document.querySelectorAll('[data-footer-modal]').forEach((b) => {
+    b.addEventListener('click', () => openLegalModal(b.dataset.footerModal));
   });
   document.getElementById('btn-area-picker')?.addEventListener('click', openAreaModal);
   document.getElementById('btn-role-chip')?.addEventListener('click', () => {
@@ -3216,6 +3490,9 @@ function init() {
           st.config.ownerPlans[0].price = cfg.vipMonthlyPrice;
         }
         if (Array.isArray(cfg.customFoodTypes)) st.customFoodTypes = cfg.customFoodTypes;
+        if (typeof cfg.contactZaloUrl === 'string') {
+          st.config.contact = { ...(st.config.contact || {}), zaloUrl: cfg.contactZaloUrl };
+        }
       });
       refreshChrome();
       renderActiveView();
@@ -3272,6 +3549,11 @@ function init() {
             subscribeAreaRequestsForAdmin((list) => {
               ui.cloudAreaRequests = list;
               if (ui.view === 'account' && ui.accountTab === 'admin') renderAccountView();
+            }),
+            subscribeFeedbacksForAdmin((list) => {
+              ui.cloudFeedbacks = list;
+              refreshChrome();
+              if (ui.view === 'account' && ui.accountTab === 'admin') renderAccountView();
             })
           );
         } else {
@@ -3293,6 +3575,7 @@ function init() {
         ui.cloudUsers = [];
         ui.cloudReports = [];
         ui.cloudAreaRequests = [];
+        ui.cloudFeedbacks = [];
         if (getState().authProvider === 'firebase') {
           clearLocalSession();
         }

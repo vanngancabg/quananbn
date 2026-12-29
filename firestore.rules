@@ -264,6 +264,24 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidFeedback(data) {
+      return hasRequiredFields(data, ['topic', 'message', 'userId', 'authorName', 'status', 'createdAt'])
+        && hasOnlyAllowedFields(data, ['topic', 'message', 'userId', 'authorName', 'status', 'createdAt', 'updatedAt'])
+        && data.topic in ['feature', 'bug', 'owner', 'copyright', 'other']
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 1000
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.status in ['open', 'resolved']
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidZaloUrl(val) {
+      return val is string
+        && val.size() <= 120
+        && (val == '' || val.matches('^https://zalo\\.me/[A-Za-z0-9._-]{3,80}$'));
+    }
+
     function isValidAppConfig(data) {
       return hasOnlyAllowedFields(data, [
           'freeLaunchMode',
@@ -273,6 +291,7 @@ service cloud.firestore {
           'coupleMatch',
           'ownerPortal',
           'customFoodTypes',
+          'contactZaloUrl',
           'updatedAt'
         ])
         && (!('freeLaunchMode' in data) || data.freeLaunchMode is bool)
@@ -282,6 +301,7 @@ service cloud.firestore {
         && (!('coupleMatch' in data) || data.coupleMatch is bool)
         && (!('ownerPortal' in data) || data.ownerPortal is bool)
         && (!('customFoodTypes' in data) || (data.customFoodTypes is list && data.customFoodTypes.size() <= 60))
+        && (!('contactZaloUrl' in data) || isValidZaloUrl(data.contactZaloUrl))
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
@@ -403,6 +423,20 @@ service cloud.firestore {
         && isValidAreaRequest(request.resource.data)
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.createdAt == request.time;
+    }
+
+    match /feedbacks/{feedbackId} {
+      allow get, list, delete: if isAdmin();
+      allow create: if isAuthenticated()
+        && isValidFeedback(request.resource.data)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt == request.time
+        && !('updatedAt' in request.resource.data);
+      allow update: if isAdmin()
+        && isValidFeedback(request.resource.data)
+        && areImmutableFieldsUnchanged(['topic', 'message', 'userId', 'authorName', 'createdAt'])
+        && request.resource.data.updatedAt == request.time;
     }
 
     match /config/app {

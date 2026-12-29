@@ -63,6 +63,10 @@ export const DEFAULT_CONFIG = {
     accountHolder: 'AN GI HOM NAY',
     note: 'Chưa bật thu phí trong giai đoạn mở rộng cộng đồng.',
   },
+  legalOwner: 'Bacninh.food',
+  contact: {
+    zaloUrl: 'https://zalo.me/0936559126',
+  },
 };
 
 /**
