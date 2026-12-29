@@ -111,7 +111,7 @@ export async function signInWithGoogle() {
         : code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request'
           ? 'Bạn đã đóng cửa sổ đăng nhập Google trước khi hoàn tất.'
           : code === 'auth/unauthorized-domain'
-            ? 'Tên miền này chưa được phép đăng nhập Google. Vui lòng thử trên https://vanngancabg.github.io/quananbn/.'
+            ? 'Tên miền này chưa được phép đăng nhập Google. Vui lòng thử trên https://bacninh.food/.'
             : err?.message || 'Không thể đăng nhập bằng Google lúc này.'
     );
     wrapped.code = code;
