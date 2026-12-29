@@ -488,59 +488,6 @@ export async function createCloudPlace(input, { status = 'pending', submittedBy 
     const ref = await addDoc(collection(db, 'places'), payload);
     return ref.id;
   } catch (err) {
-    let tokenDiag = {};
-    try {
-      const tr = await user.getIdTokenResult();
-      tokenDiag = {
-        emailMatchesAdmin: tr.claims?.email === ADMIN_EMAIL,
-        tokenEmailVerified: Boolean(tr.claims?.email_verified),
-      };
-    } catch {}
-    console.error('Place Create Diag:', JSON.stringify({
-      code: err?.code || '',
-      tokenDiag,
-      isAdminClient: isFirebaseAdminUser(user),
-      nameLen: payload.name.length,
-      areaId: payload.areaId,
-      venueType: payload.venueType,
-      streetLen: payload.street.length,
-      addressLen: payload.address.length,
-      phoneLen: payload.phone.length,
-      cuisineLen: payload.cuisine.length,
-      foodTypesCount: payload.foodTypes.length,
-      slots: payload.slots,
-      openHour: payload.openHour,
-      closeHour: payload.closeHour,
-      timeRanges: payload.timeRanges,
-      openDays: payload.openDays,
-      openDaysTypes: payload.openDays.map((x) => `${typeof x}:${Number.isInteger(x)}`),
-      priceMin: payload.priceMin,
-      priceMax: payload.priceMax,
-      priceTier: payload.priceTier,
-      distanceKm: payload.distanceKm,
-      parkingLen: payload.parking.length,
-      tagsCount: payload.tags.length,
-      reasonLen: payload.reason.length,
-      voucherLen: payload.voucher.length,
-      coverLen: payload.coverImage.length,
-      coverPrefix: payload.coverImage.slice(0, 24),
-      venue1Len: payload.venueImage.length,
-      venue1Prefix: payload.venueImage.slice(0, 24),
-      venue2Len: payload.venueImage2.length,
-      venue2Prefix: payload.venueImage2.slice(0, 24),
-      totalImgLen: payload.coverImage.length + payload.venueImage.length + payload.venueImage2.length,
-      locationKeys: Object.keys(payload.location || {}),
-      locationLat: payload.location?.lat ?? null,
-      locationLng: payload.location?.lng ?? null,
-      mapsUrlLen: (payload.location?.mapsUrl || '').length,
-      mapsUrlPrefix: (payload.location?.mapsUrl || '').slice(0, 12),
-      locationSource: payload.location?.source || '',
-      verified: payload.verified,
-      status: payload.status,
-      submittedByLen: payload.submittedBy.length,
-      uidMatch: payload.submittedByUid === user.uid,
-      ownerUidLen: payload.ownerUid.length,
-    }));
     throw handleFirestoreError(err, OperationType.CREATE, 'places');
   }
 }

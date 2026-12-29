@@ -64,138 +64,91 @@ service cloud.firestore {
         && val.size() <= 400000
         && (
           (!required && val == '')
-          || (val.size() <= 2000 && val.size() >= 9 ? val[0:8] == 'https://' : false)
-          || (val.size() > 23 ? val[0:23] == 'data:image/jpeg;base64,' : false)
-          || (val.size() > 22 ? val[0:22] == 'data:image/jpg;base64,' : false)
-          || (val.size() > 23 ? val[0:23] == 'data:image/webp;base64,' : false)
+          || val.matches('^(https://.{1,999}|data:image/(jpeg|jpg|webp);base64,.+)$')
         );
     }
 
     function isValidLocation(loc) {
-      return loc is map
-        && hasOnlyAllowedFields(loc, ['lat', 'lng', 'mapsUrl', 'source'])
-        && (!('lat' in loc) || (loc.lat is number && loc.lat >= -90 && loc.lat <= 90))
-        && (!('lng' in loc) || (loc.lng is number && loc.lng >= -180 && loc.lng <= 180))
-        && (!('mapsUrl' in loc) || (loc.mapsUrl is string && loc.mapsUrl.size() <= 1000 && (loc.mapsUrl == '' || (loc.mapsUrl.size() >= 9 ? loc.mapsUrl[0:8] == 'https://' : false))))
-        && (!('source' in loc) || (loc.source is string && loc.source.size() <= 40));
+      let u = loc.get('mapsUrl', '');
+      let la = loc.get('lat', 0);
+      let ln = loc.get('lng', 0);
+      let s = loc.get('source', '');
+      return loc.keys().hasOnly(['lat', 'lng', 'mapsUrl', 'source'])
+        && la >= -90 && la <= 90
+        && ln >= -180 && ln <= 180
+        && u is string && u.size() <= 1000 && (u == '' || u.matches('^https://.+'))
+        && s is string && s.size() <= 40;
     }
 
     function isValidRole(role) {
       return role in ['member', 'trusted', 'vip', 'owner', 'admin'];
     }
 
-    function isValidTimeRange(entry) {
-      return entry is map
-        && entry.keys().hasAll(['openHour', 'closeHour'])
-        && entry.keys().hasOnly(['openHour', 'closeHour'])
-        && entry.openHour is number && entry.openHour >= 0 && entry.openHour <= 24
-        && entry.closeHour is number && entry.closeHour >= 0 && entry.closeHour <= 24;
+    function isValidTimeRange(r) {
+      let o = r.openHour;
+      let c = r.closeHour;
+      return r.size() == 2 && o >= 0 && o <= 24 && c >= 0 && c <= 24;
     }
 
-    function isValidTimeRanges(list) {
-      return list is list && list.size() >= 1 && list.size() <= 6
-        && isValidTimeRange(list[0])
-        && (list.size() >= 2 ? isValidTimeRange(list[1]) : true)
-        && (list.size() >= 3 ? isValidTimeRange(list[2]) : true)
-        && (list.size() >= 4 ? isValidTimeRange(list[3]) : true)
-        && (list.size() >= 5 ? isValidTimeRange(list[4]) : true)
-        && (list.size() >= 6 ? isValidTimeRange(list[5]) : true);
+    function isValidTimeRanges(l) {
+      let n = l.size();
+      return l is list && n >= 1 && n <= 6
+        && isValidTimeRange(l[0])
+        && (n < 2 || isValidTimeRange(l[1]))
+        && (n < 3 || isValidTimeRange(l[2]))
+        && (n < 4 || isValidTimeRange(l[3]))
+        && (n < 5 || isValidTimeRange(l[4]))
+        && (n < 6 || isValidTimeRange(l[5]));
     }
 
-    function isValidOpenDays(list) {
-      return list is list && list.size() >= 1 && list.size() <= 7
-        && list.hasOnly([0, 1, 2, 3, 4, 5, 6]);
-    }
-
-    function isValidPlace(data) {
-      return hasRequiredFields(data, [
-          'name',
-          'areaId',
-          'venueType',
-          'address',
-          'cuisine',
-          'foodTypes',
-          'slots',
-          'openHour',
-          'closeHour',
-          'priceMin',
-          'priceMax',
-          'priceTier',
-          'coverImage',
-          'verified',
-          'status',
-          'submittedBy',
-          'submittedByUid',
-          'createdAt'
+    function isValidPlace(d) {
+      let cov = d.coverImage;
+      let v1 = d.get('venueImage', '');
+      let v2 = d.get('venueImage2', '');
+      return d.keys().hasOnly([
+          'name', 'areaId', 'venueType', 'street', 'address', 'phone', 'cuisine',
+          'foodTypes', 'slots', 'openHour', 'closeHour', 'timeRanges', 'openDays',
+          'priceMin', 'priceMax', 'priceTier', 'distanceKm', 'parking', 'tags',
+          'reason', 'voucher', 'coverImage', 'venueImage', 'venueImage2',
+          'location', 'verified', 'status', 'submittedBy', 'submittedByUid',
+          'ownerUid', 'createdAt', 'updatedAt'
         ])
-        && hasOnlyAllowedFields(data, [
-          'name',
-          'areaId',
-          'venueType',
-          'street',
-          'address',
-          'phone',
-          'cuisine',
-          'foodTypes',
-          'slots',
-          'openHour',
-          'closeHour',
-          'timeRanges',
-          'openDays',
-          'priceMin',
-          'priceMax',
-          'priceTier',
-          'distanceKm',
-          'parking',
-          'tags',
-          'reason',
-          'voucher',
-          'coverImage',
-          'venueImage',
-          'venueImage2',
-          'location',
-          'verified',
-          'status',
-          'submittedBy',
-          'submittedByUid',
-          'ownerUid',
-          'createdAt',
-          'updatedAt'
-        ])
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
-        && data.areaId is string && data.areaId.size() >= 1 && data.areaId.size() <= 80
-        && data.venueType in ['food', 'drink']
-        && (!('street' in data) || (data.street is string && data.street.size() <= 100))
-        && data.address is string && data.address.size() >= 1 && data.address.size() <= 250
-        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
-        && data.cuisine is string && data.cuisine.size() >= 1 && data.cuisine.size() <= 160
-        && data.foodTypes is list && data.foodTypes.size() >= 1 && data.foodTypes.size() <= 15
-        && data.slots is list && data.slots.size() >= 1 && data.slots.size() <= 5
-        && data.slots.hasOnly(['sang', 'trua', 'chieu', 'toi', 'dem'])
-        && data.openHour is number && data.openHour >= 0 && data.openHour <= 24
-        && data.closeHour is number && data.closeHour >= 0 && data.closeHour <= 24
-        && (!('timeRanges' in data) || isValidTimeRanges(data.timeRanges))
-        && (!('openDays' in data) || isValidOpenDays(data.openDays))
-        && data.priceMin is number && data.priceMin >= 0 && data.priceMin <= 10000000
-        && data.priceMax is number && data.priceMax >= data.priceMin && data.priceMax <= 10000000
-        && data.priceTier in ['low', 'mid', 'high']
-        && (!('distanceKm' in data) || (data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 100))
-        && (!('parking' in data) || (data.parking is string && data.parking.size() <= 120))
-        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 15))
-        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 500))
-        && (!('voucher' in data) || (data.voucher is string && data.voucher.size() <= 200))
-        && isValidPlaceImage(data.coverImage, true)
-        && (!('venueImage' in data) || isValidPlaceImage(data.venueImage, false))
-        && (!('venueImage2' in data) || isValidPlaceImage(data.venueImage2, false))
-        && (data.coverImage.size() + data.get('venueImage', '').size() + data.get('venueImage2', '').size() <= 920000)
-        && (!('location' in data) || isValidLocation(data.location))
-        && data.verified is bool
-        && data.status in ['approved', 'pending']
-        && data.submittedBy is string && data.submittedBy.size() >= 1 && data.submittedBy.size() <= 80
-        && data.submittedByUid is string && data.submittedByUid.size() >= 1 && data.submittedByUid.size() <= 128
-        && (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid.size() <= 128))
-        && data.createdAt is timestamp
-        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 120
+        && d.areaId is string && d.areaId.size() <= 80
+        && d.venueType in ['food', 'drink']
+        && d.address is string && d.address.size() > 0 && d.address.size() <= 250
+        && d.cuisine is string && d.cuisine.size() > 0 && d.cuisine.size() <= 160
+        && d.foodTypes is list && d.foodTypes.size() <= 15
+        && d.slots is list && d.slots.size() <= 5
+        && d.slots.hasOnly(['sang', 'trua', 'chieu', 'toi', 'dem'])
+        && d.openHour >= 0 && d.openHour <= 24 && d.closeHour >= 0 && d.closeHour <= 24
+        && d.priceMin >= 0 && d.priceMax >= d.priceMin && d.priceMax <= 10000000
+        && d.priceTier in ['low', 'mid', 'high']
+        && d.submittedBy is string && d.submittedBy.size() <= 80
+        && (!('timeRanges' in d) || isValidTimeRanges(d.timeRanges))
+        && (!('openDays' in d) || (d.openDays is list && d.openDays.size() >= 1 && d.openDays.size() <= 7 && d.openDays.hasOnly([0, 1, 2, 3, 4, 5, 6])))
+        && isValidPlaceImage(cov, true)
+        && isValidPlaceImage(v1, false)
+        && isValidPlaceImage(v2, false)
+        && (cov.size() + v1.size() + v2.size() <= 920000)
+        && (!('location' in d) || isValidLocation(d.location));
+    }
+
+    function isValidPlaceOptText(d) {
+      let st = d.get('street', '');
+      let ph = d.get('phone', '');
+      let pk = d.get('parking', '');
+      let rs = d.get('reason', '');
+      let vo = d.get('voucher', '');
+      let tg = d.get('tags', []);
+      let di = d.get('distanceKm', 0);
+      return st is string && st.size() <= 100
+        && ph is string && ph.size() <= 30
+        && di >= 0 && di <= 100
+        && pk is string && pk.size() <= 120
+        && tg is list && tg.size() <= 15
+        && rs is string && rs.size() <= 500
+        && vo is string && vo.size() <= 200;
     }
 
     function isValidReview(data) {
@@ -329,36 +282,57 @@ service cloud.firestore {
         || isAdmin()
         || (isAuthenticated() && resource.data.submittedByUid == request.auth.uid)
         || (isAuthenticated() && resource.data.get('ownerUid', '') == request.auth.uid);
-      allow create: if isAuthenticated()
-        && isValidPlace(request.resource.data)
+      allow create: if isAdmin()
         && request.resource.data.submittedByUid == request.auth.uid
         && request.resource.data.createdAt == request.time
         && !('updatedAt' in request.resource.data)
-        && (isAdmin() || request.resource.data.get('ownerUid', '') == '')
-        && (
-          isAdmin()
-          || (isTrustedUser() && request.resource.data.status == 'approved' && request.resource.data.verified == false)
-          || (request.resource.data.status == 'pending' && request.resource.data.verified == false)
-        );
-      allow update: if isValidPlace(request.resource.data)
+        && request.resource.data.verified is bool
+        && request.resource.data.status in ['approved', 'pending']
+        && request.resource.data.get('ownerUid', '') is string
+        && request.resource.data.get('ownerUid', '').size() <= 128
+        && isValidPlace(request.resource.data)
+        && isValidPlaceOptText(request.resource.data);
+      allow create: if isAuthenticated()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.verified == false
+        && request.resource.data.get('ownerUid', '') == ''
+        && request.resource.data.submittedByUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && !('updatedAt' in request.resource.data)
+        && isValidPlace(request.resource.data)
+        && isValidPlaceOptText(request.resource.data);
+      allow create: if isAuthenticated()
+        && request.resource.data.status == 'approved'
+        && request.resource.data.verified == false
+        && request.resource.data.get('ownerUid', '') == ''
+        && request.resource.data.submittedByUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && !('updatedAt' in request.resource.data)
+        && isTrustedUser()
+        && isValidPlace(request.resource.data)
+        && isValidPlaceOptText(request.resource.data);
+      allow update: if isAdmin()
+        && request.resource.data.updatedAt == request.time
         && areImmutableFieldsUnchanged(['submittedByUid', 'submittedBy', 'createdAt'])
+        && request.resource.data.verified is bool
+        && request.resource.data.status in ['approved', 'pending']
+        && request.resource.data.get('ownerUid', '') is string
+        && request.resource.data.get('ownerUid', '').size() <= 128
+        && isValidPlace(request.resource.data)
+        && isValidPlaceOptText(request.resource.data);
+      allow update: if isAuthenticated()
         && request.resource.data.updatedAt == request.time
         && (
-          isAdmin()
-          || (
-            isAuthenticated()
-            && areImmutableFieldsUnchanged(['status', 'verified', 'ownerUid'])
-            && (
-              resource.data.get('ownerUid', '') == request.auth.uid
-              || (resource.data.get('submittedByUid', '') == request.auth.uid && resource.data.get('status', '') == 'pending')
-            )
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'name', 'street', 'address', 'phone', 'cuisine', 'foodTypes', 'slots',
-              'openHour', 'closeHour', 'timeRanges', 'openDays', 'priceMin', 'priceMax', 'priceTier', 'parking',
-              'tags', 'reason', 'voucher', 'updatedAt'
-            ])
-          )
-        );
+          resource.data.get('ownerUid', '') == request.auth.uid
+          || (resource.data.get('submittedByUid', '') == request.auth.uid && resource.data.get('status', '') == 'pending')
+        )
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name', 'street', 'address', 'phone', 'cuisine', 'foodTypes', 'slots',
+          'openHour', 'closeHour', 'timeRanges', 'openDays', 'priceMin', 'priceMax', 'priceTier', 'parking',
+          'tags', 'reason', 'voucher', 'updatedAt'
+        ])
+        && isValidPlace(request.resource.data)
+        && isValidPlaceOptText(request.resource.data);
       allow delete: if isAdmin()
         || (isAuthenticated() && resource.data.get('submittedByUid', '') == request.auth.uid && resource.data.get('status', '') == 'pending');
     }
