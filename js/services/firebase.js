@@ -140,7 +140,7 @@ function sanitizeHttpsUrl(url = '', maxLen = 500) {
 
 function sanitizePlaceImage(val = '') {
   const s = String(val || '').trim();
-  if (!s || s.length > 280000) return '';
+  if (!s || s.length > 400000) return '';
   if (s.length <= 2000 && /^https:\/\//i.test(s)) {
     return `https://${s.slice(8)}`;
   }
@@ -438,6 +438,9 @@ export async function createCloudPlace(input, { status = 'pending', submittedBy 
   if (!coverImage) throw new Error('Ảnh bìa không hợp lệ hoặc quá dung lượng.');
   const venueImage = sanitizePlaceImage(input.venueImage || '');
   const venueImage2 = sanitizePlaceImage(input.venueImage2 || '');
+  if (coverImage.length + venueImage.length + venueImage2.length > 920000) {
+    throw new Error('Tổng dung lượng 3 ảnh quá lớn, vui lòng chọn ảnh nhẹ hơn hoặc bớt 1 ảnh.');
+  }
 
   const firstOpen = clampHour(input.openHour);
   const firstClose = clampHour(input.closeHour);

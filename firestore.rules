@@ -61,11 +61,13 @@ service cloud.firestore {
 
     function isValidPlaceImage(val, required) {
       return val is string
-        && val.size() <= 280000
+        && val.size() <= 400000
         && (
           (!required && val == '')
-          || (val.size() <= 2000 && val.matches('^https://.*'))
-          || val.matches('^data:image/(jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$')
+          || (val.size() <= 2000 && val.size() >= 9 ? val[0:8] == 'https://' : false)
+          || (val.size() > 23 ? val[0:23] == 'data:image/jpeg;base64,' : false)
+          || (val.size() > 22 ? val[0:22] == 'data:image/jpg;base64,' : false)
+          || (val.size() > 23 ? val[0:23] == 'data:image/webp;base64,' : false)
         );
     }
 
@@ -74,7 +76,7 @@ service cloud.firestore {
         && hasOnlyAllowedFields(loc, ['lat', 'lng', 'mapsUrl', 'source'])
         && (!('lat' in loc) || (loc.lat is number && loc.lat >= -90 && loc.lat <= 90))
         && (!('lng' in loc) || (loc.lng is number && loc.lng >= -180 && loc.lng <= 180))
-        && (!('mapsUrl' in loc) || (loc.mapsUrl is string && loc.mapsUrl.size() <= 1000 && (loc.mapsUrl == '' || loc.mapsUrl.matches('^https://.*'))))
+        && (!('mapsUrl' in loc) || (loc.mapsUrl is string && loc.mapsUrl.size() <= 1000 && (loc.mapsUrl == '' || (loc.mapsUrl.size() >= 9 ? loc.mapsUrl[0:8] == 'https://' : false))))
         && (!('source' in loc) || (loc.source is string && loc.source.size() <= 40));
     }
 
@@ -93,27 +95,16 @@ service cloud.firestore {
     function isValidTimeRanges(list) {
       return list is list && list.size() >= 1 && list.size() <= 6
         && isValidTimeRange(list[0])
-        && (list.size() < 2 || isValidTimeRange(list[1]))
-        && (list.size() < 3 || isValidTimeRange(list[2]))
-        && (list.size() < 4 || isValidTimeRange(list[3]))
-        && (list.size() < 5 || isValidTimeRange(list[4]))
-        && (list.size() < 6 || isValidTimeRange(list[5]));
-    }
-
-    function isValidDayNumber(n) {
-      return n is int && n >= 0 && n <= 6;
+        && (list.size() >= 2 ? isValidTimeRange(list[1]) : true)
+        && (list.size() >= 3 ? isValidTimeRange(list[2]) : true)
+        && (list.size() >= 4 ? isValidTimeRange(list[3]) : true)
+        && (list.size() >= 5 ? isValidTimeRange(list[4]) : true)
+        && (list.size() >= 6 ? isValidTimeRange(list[5]) : true);
     }
 
     function isValidOpenDays(list) {
       return list is list && list.size() >= 1 && list.size() <= 7
-        && list.hasOnly([0, 1, 2, 3, 4, 5, 6])
-        && isValidDayNumber(list[0])
-        && (list.size() < 2 || isValidDayNumber(list[1]))
-        && (list.size() < 3 || isValidDayNumber(list[2]))
-        && (list.size() < 4 || isValidDayNumber(list[3]))
-        && (list.size() < 5 || isValidDayNumber(list[4]))
-        && (list.size() < 6 || isValidDayNumber(list[5]))
-        && (list.size() < 7 || isValidDayNumber(list[6]));
+        && list.hasOnly([0, 1, 2, 3, 4, 5, 6]);
     }
 
     function isValidPlace(data) {
@@ -196,6 +187,7 @@ service cloud.firestore {
         && isValidPlaceImage(data.coverImage, true)
         && (!('venueImage' in data) || isValidPlaceImage(data.venueImage, false))
         && (!('venueImage2' in data) || isValidPlaceImage(data.venueImage2, false))
+        && (data.coverImage.size() + data.get('venueImage', '').size() + data.get('venueImage2', '').size() <= 920000)
         && (!('location' in data) || isValidLocation(data.location))
         && data.verified is bool
         && data.status in ['approved', 'pending']
