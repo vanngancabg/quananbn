@@ -105,9 +105,11 @@ service cloud.firestore {
       let cov = d.coverImage;
       let v1 = d.get('venueImage', '');
       let v2 = d.get('venueImage2', '');
+      let od = d.get('openDays', [0]);
+      let dm = d.get('deliveryMode', 'none');
       return d.keys().hasOnly([
           'name', 'areaId', 'venueType', 'street', 'address', 'phone', 'cuisine',
-          'foodTypes', 'slots', 'openHour', 'closeHour', 'timeRanges', 'openDays',
+          'foodTypes', 'slots', 'openHour', 'closeHour', 'timeRanges', 'openDays', 'deliveryMode',
           'priceMin', 'priceMax', 'priceTier', 'distanceKm', 'parking', 'tags',
           'reason', 'voucher', 'coverImage', 'venueImage', 'venueImage2',
           'location', 'verified', 'status', 'submittedBy', 'submittedByUid',
@@ -126,7 +128,8 @@ service cloud.firestore {
         && d.priceTier in ['low', 'mid', 'high']
         && d.submittedBy is string && d.submittedBy.size() <= 80
         && (!('timeRanges' in d) || isValidTimeRanges(d.timeRanges))
-        && (!('openDays' in d) || (d.openDays is list && d.openDays.size() >= 1 && d.openDays.size() <= 7 && d.openDays.hasOnly([0, 1, 2, 3, 4, 5, 6])))
+        && od is list && od.size() >= 1 && od.size() <= 7 && od.hasOnly([0, 1, 2, 3, 4, 5, 6])
+        && dm in ['none', 'both', 'delivery_only']
         && isValidPlaceImage(cov, true)
         && isValidPlaceImage(v1, false)
         && isValidPlaceImage(v2, false)
@@ -328,7 +331,7 @@ service cloud.firestore {
         )
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'name', 'street', 'address', 'phone', 'cuisine', 'foodTypes', 'slots',
-          'openHour', 'closeHour', 'timeRanges', 'openDays', 'priceMin', 'priceMax', 'priceTier', 'parking',
+          'openHour', 'closeHour', 'timeRanges', 'openDays', 'deliveryMode', 'priceMin', 'priceMax', 'priceTier', 'parking',
           'tags', 'reason', 'voucher', 'updatedAt'
         ])
         && isValidPlace(request.resource.data)

@@ -168,6 +168,53 @@ export function getVenueTypeLabel(id) {
   return VENUE_TYPES.find((v) => v.id === id)?.label || 'Quán ăn';
 }
 
+export const DELIVERY_ONLY_PARKING_LABEL = 'Không bán tại quán (chỉ ship)';
+
+export const DELIVERY_MODES = [
+  {
+    id: 'none',
+    label: 'Không ship',
+    shortLabel: '',
+    detailLabel: 'Chỉ ăn tại quán (không ship)',
+    desc: 'Khách tới ăn / mua trực tiếp',
+  },
+  {
+    id: 'both',
+    label: 'Có nhận ship',
+    shortLabel: 'Có ship',
+    detailLabel: 'Ăn tại quán & có nhận ship',
+    desc: 'Vừa ngồi lại vừa giao hàng',
+  },
+  {
+    id: 'delivery_only',
+    label: 'Chỉ bán ship',
+    shortLabel: 'Chỉ bán ship',
+    detailLabel: 'Chỉ bán ship (không có chỗ ngồi)',
+    desc: 'Bán online, không bán tại quán',
+  },
+];
+
+export const DELIVERY_FILTERS = [
+  { id: 'all', label: 'Tất cả' },
+  { id: 'dine_in', label: 'Ăn tại quán' },
+  { id: 'has_delivery', label: 'Có ship' },
+  { id: 'delivery_only', label: 'Chỉ bán ship' },
+];
+
+export function normalizeDeliveryMode(mode) {
+  if (mode === 'both' || mode === 'delivery_only') return mode;
+  return 'none';
+}
+
+export function getDeliveryModeMeta(mode) {
+  const id = normalizeDeliveryMode(mode);
+  return DELIVERY_MODES.find((m) => m.id === id) || DELIVERY_MODES[0];
+}
+
+export function getDeliveryModeLabel(mode) {
+  return getDeliveryModeMeta(mode).label;
+}
+
 export const QUICK_TAGS = [
   { id: 'do-nuoc', label: 'Đồ nước nóng', venueType: 'food' },
   { id: 'do-kho', label: 'Đồ khô / Cơm', venueType: 'food' },

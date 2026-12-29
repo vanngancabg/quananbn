@@ -4,6 +4,9 @@ import {
   VENUE_TYPES,
   MEAL_SLOTS,
   PARKING_OPTIONS,
+  DELIVERY_MODES,
+  DELIVERY_FILTERS,
+  DELIVERY_ONLY_PARKING_LABEL,
   QUICK_TAGS,
   PRICE_TIERS,
   ROLE_DEFS,
@@ -11,6 +14,8 @@ import {
   formatVND,
   getFoodTypeLabel,
   getVenueTypeLabel,
+  normalizeDeliveryMode,
+  getDeliveryModeMeta,
 } from './config.js';
 import {
   getState,
@@ -126,6 +131,7 @@ const ui = {
     selectedFoodTypes: [],
     timeRanges: [{ openTime: '06:30', closeTime: '10:30' }],
     openDays: [...ALL_OPEN_DAYS],
+    deliveryMode: 'none',
     coverImage: null, // { dataUrl, sizeKB, name } — bắt buộc, hiển thị làm ảnh bìa
     venueImage: null, // { dataUrl, sizeKB, name } — tùy chọn, ảnh quán 1
     venueImage2: null, // { dataUrl, sizeKB, name } — tùy chọn, ảnh quán 2
@@ -137,6 +143,7 @@ const ui = {
     venueType: 'food', // food | drink
     slot: detectCurrentMealSlot(),
     foodTypes: [],
+    deliveryFilter: 'all', // all | dine_in | has_delivery | delivery_only
     priceTier: 'all',
     street: 'all',
     tags: [],
@@ -150,6 +157,7 @@ const ui = {
     venueType: 'all',
     slot: 'all',
     foodType: 'all',
+    deliveryFilter: 'all',
     street: 'all',
     search: '',
   },
@@ -306,6 +314,7 @@ function getFilteredForPick() {
       venueType: ui.filters.venueType,
       slot: ui.filters.slot,
       foodTypes: ui.filters.foodTypes,
+      deliveryFilter: ui.filters.deliveryFilter,
       priceTier: ui.filters.priceTier,
       street: ui.filters.street,
       tags: ui.filters.tags,
@@ -337,11 +346,13 @@ function choosePlace(place) {
   const galleryItems = getPlaceGalleryItems(place);
   const galleryClass = galleryItems.length >= 3 ? 'cols-3' : galleryItems.length === 2 ? 'cols-2' : '';
   const hasExactPin = Boolean(place.location?.mapsUrl || Number.isFinite(place.location?.lat));
+  const deliveryMeta = getDeliveryModeMeta(place.deliveryMode);
+  const isDeliveryOnlyPlace = deliveryMeta.id === 'delivery_only';
   showToast(`Đã chốt "${place.name}"!`, 'success');
   openModal(`
     <div class="modal-head">
       <div>
-        <span class="badge badge-fresh" style="margin-bottom:6px">Chốt đi thôi!</span>
+        <span class="badge ${isDeliveryOnlyPlace ? 'badge-gold' : 'badge-fresh'}" style="margin-bottom:6px">${isDeliveryOnlyPlace ? 'Chỉ bán ship!' : 'Chốt đi thôi!'}</span>
         <h3 class="modal-title">${escapeHtml(place.name)}</h3>
       </div>
       <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
@@ -358,17 +369,20 @@ function choosePlace(place) {
         .join('')}
     </div>
     <p style="font-size:14px;color:var(--ink-secondary);margin-bottom:12px">
-      ${escapeHtml(place.address)} · <strong class="tabular">${formatPriceRange(place)}</strong>${getPlaceDistanceText(place) ? ` · Cách bạn <strong class="tabular">${escapeHtml(getPlaceDistanceText(place))}</strong>` : ''}
+      ${isDeliveryOnlyPlace ? 'Khu vực giao: ' : ''}${escapeHtml(place.address)} · <strong class="tabular">${formatPriceRange(place)}</strong>${getPlaceDistanceText(place) ? ` · Cách bạn <strong class="tabular">${escapeHtml(getPlaceDistanceText(place))}</strong>` : ''}
       ${hasExactPin ? ' <span class="badge badge-fresh" style="margin-left:4px">Vị trí chính xác</span>' : ''}
     </p>
     <div class="place-reason" style="margin-bottom:14px">${escapeHtml(place.reason)}</div>
     <p style="font-size:13px;color:var(--ink-secondary);margin-bottom:14px">
-      Gửi xe: <strong>${escapeHtml(place.parking)}</strong> · Giờ bán: <strong class="tabular">${escapeHtml(formatOpenHours(place))}</strong> (${escapeHtml(formatOpenDays(place))})${place.phone ? ` · SĐT: <strong class="tabular">${escapeHtml(place.phone)}</strong>` : ''}
+      Giao hàng: <strong>${escapeHtml(deliveryMeta.detailLabel)}</strong>${isDeliveryOnlyPlace ? '' : ` · Gửi xe: <strong>${escapeHtml(place.parking)}</strong>`} · Giờ bán: <strong class="tabular">${escapeHtml(formatOpenHours(place))}</strong> (${escapeHtml(formatOpenDays(place))})${place.phone ? ` · SĐT: <strong class="tabular">${escapeHtml(place.phone)}</strong>` : ''}
     </p>
     ${place.voucher ? `<div class="place-voucher" style="margin-bottom:14px">Ưu đãi VIP: ${escapeHtml(place.voucher)}</div>` : ''}
     <div style="display:flex;flex-direction:column;gap:8px">
-      <a class="btn btn-primary btn-block" href="${getMapsUrl(place)}" target="_blank" rel="noopener noreferrer">${hasExactPin ? 'Mở Google Maps tới đúng vị trí ghim' : 'Mở Google Maps chỉ đường'}</a>
-      ${place.phone ? `<a class="btn btn-jade btn-block" href="tel:${escapeHtml(String(place.phone).replace(/[^\d+]/g, ''))}">Gọi liên hệ quán (${escapeHtml(place.phone)})</a>` : ''}
+      ${isDeliveryOnlyPlace && place.phone
+        ? `<a class="btn btn-primary btn-block" href="tel:${escapeHtml(String(place.phone).replace(/[^\d+]/g, ''))}">Gọi đặt ship (${escapeHtml(place.phone)})</a>
+           <a class="btn btn-jade btn-block" href="${getMapsUrl(place)}" target="_blank" rel="noopener noreferrer">Xem khu vực bếp trên Google Maps</a>`
+        : `<a class="btn btn-primary btn-block" href="${getMapsUrl(place)}" target="_blank" rel="noopener noreferrer">${hasExactPin ? (isDeliveryOnlyPlace ? 'Xem khu vực bếp trên Google Maps' : 'Mở Google Maps tới đúng vị trí ghim') : 'Mở Google Maps chỉ đường'}</a>
+           ${place.phone ? `<a class="btn btn-jade btn-block" href="tel:${escapeHtml(String(place.phone).replace(/[^\d+]/g, ''))}">${deliveryMeta.id === 'both' ? `Gọi đặt ship / liên hệ (${escapeHtml(place.phone)})` : `Gọi liên hệ quán (${escapeHtml(place.phone)})`}</a>` : ''}`}
       <button class="btn btn-secondary btn-block" type="button" id="modal-open-detail">Xem chi tiết &amp; bình luận quán</button>
       <button class="btn btn-secondary btn-block" type="button" id="modal-open-review">Ăn xong rồi? Đánh giá 3 câu nhanh</button>
     </div>
@@ -809,13 +823,22 @@ function renderPlaceCard(place, { hero = false } = {}) {
   const hoursText = daysShort ? `${formatOpenHours(place)} · ${daysShort}` : formatOpenHours(place);
   const addressText = (place.address || place.street || '').trim() || 'Đang cập nhật';
   const distText = getPlaceDistanceText(place);
+  const deliveryMeta = getDeliveryModeMeta(place.deliveryMode);
+  const isDeliveryOnlyPlace = deliveryMeta.id === 'delivery_only';
 
   return `
     <article class="place-card is-clickable ${hero ? 'hero-pick' : ''}" data-open-detail="${place.id}" role="button" tabindex="0" aria-label="Xem chi tiết ${escapeHtml(place.name)}">
       <div class="place-media">
         <img src="${place.image}" alt="${escapeHtml(place.name)}" loading="lazy">
         <div class="place-media-top">
-          <span class="media-pill ${open ? 'open' : 'closed'}">${open ? 'Đang mở' : escapeHtml(getNextOpenLabel(place))}</span>
+          <div class="media-pill-group">
+            <span class="media-pill ${open ? 'open' : 'closed'}">${open ? 'Đang mở' : escapeHtml(getNextOpenLabel(place))}</span>
+            ${isDeliveryOnlyPlace
+              ? `<span class="media-pill delivery-only">${escapeHtml(deliveryMeta.shortLabel)}</span>`
+              : deliveryMeta.id === 'both'
+                ? `<span class="media-pill has-delivery">${escapeHtml(deliveryMeta.shortLabel)}</span>`
+                : ''}
+          </div>
           <span class="media-pill ${fresh.key === 'never' ? 'fresh' : ''}">${distText ? `Cách ${escapeHtml(distText)}` : escapeHtml(fresh.label)}</span>
         </div>
       </div>
@@ -834,7 +857,7 @@ function renderPlaceCard(place, { hero = false } = {}) {
             <span class="place-basic-value">${escapeHtml(mainDish)}</span>
           </div>
           <div class="place-basic-item">
-            <span class="place-basic-label">Địa chỉ</span>
+            <span class="place-basic-label">${isDeliveryOnlyPlace ? 'Khu giao' : 'Địa chỉ'}</span>
             <span class="place-basic-value">${escapeHtml(addressText)}</span>
           </div>
         </div>
@@ -1236,16 +1259,27 @@ function openPlaceDetailModal(place) {
         <span class="detail-info-val"><strong>${escapeHtml(formatOpenDays(place))}</strong></span>
       </div>
       <div class="detail-info-row">
-        <span class="detail-info-key">Địa chỉ</span>
+        <span class="detail-info-key">Giao hàng</span>
+        <span class="detail-info-val">
+          ${normalizeDeliveryMode(place.deliveryMode) === 'delivery_only'
+            ? `<span class="badge badge-gold">${escapeHtml(getDeliveryModeMeta('delivery_only').detailLabel)}</span>`
+            : normalizeDeliveryMode(place.deliveryMode) === 'both'
+              ? `<span class="badge badge-blue">${escapeHtml(getDeliveryModeMeta('both').detailLabel)}</span>`
+              : `<span>${escapeHtml(getDeliveryModeMeta('none').detailLabel)}</span>`}
+        </span>
+      </div>
+      <div class="detail-info-row">
+        <span class="detail-info-key">${normalizeDeliveryMode(place.deliveryMode) === 'delivery_only' ? 'Khu vực giao' : 'Địa chỉ'}</span>
         <span class="detail-info-val">${escapeHtml(place.address || place.street)}${getAreaLabel(place.areaId) ? ` <span class="badge badge-neutral">${escapeHtml(getAreaLabel(place.areaId))}</span>` : ''}${getPlaceDistanceText(place) ? ` <span class="tabular" style="color:var(--jade);font-weight:700">· Cách ${escapeHtml(getPlaceDistanceText(place))}</span>` : ''} ${hasExactPin ? '<span class="badge badge-fresh">Vị trí chính xác</span>' : ''}</span>
       </div>
+      ${normalizeDeliveryMode(place.deliveryMode) === 'delivery_only' ? '' : `
       <div class="detail-info-row">
         <span class="detail-info-key">Chỗ để xe</span>
         <span class="detail-info-val">${escapeHtml(place.parking || 'Đang cập nhật')}</span>
-      </div>
+      </div>`}
       ${place.phone ? `
       <div class="detail-info-row">
-        <span class="detail-info-key">Liên hệ</span>
+        <span class="detail-info-key">${normalizeDeliveryMode(place.deliveryMode) === 'none' ? 'Liên hệ' : 'SĐT / Đặt ship'}</span>
         <span class="detail-info-val"><a href="tel:${escapeHtml(String(place.phone).replace(/[^\d+]/g, ''))}" class="tabular" style="color:var(--jade);font-weight:700">${escapeHtml(place.phone)}</a></span>
       </div>` : ''}
       ${(place.foodTypes || []).length ? `
@@ -1263,13 +1297,13 @@ function openPlaceDetailModal(place) {
     ${place.voucher ? `<div class="place-voucher" style="margin-bottom:12px">${vip ? 'Ưu đãi VIP:' : 'Có ưu đãi VIP:'} ${escapeHtml(place.voucher)}</div>` : ''}
 
     <div class="detail-actions-primary">
-      <button class="btn btn-primary" type="button" id="detail-act-go">Chốt đi quán này!</button>
-      <a class="btn btn-secondary" href="${getMapsUrl(place)}" target="_blank" rel="noopener noreferrer">${hasExactPin ? 'Google Maps (đã ghim)' : 'Chỉ đường Maps'}</a>
+      <button class="btn btn-primary" type="button" id="detail-act-go">${normalizeDeliveryMode(place.deliveryMode) === 'delivery_only' ? 'Chốt đặt ship quán này!' : 'Chốt đi quán này!'}</button>
+      <a class="btn btn-secondary" href="${getMapsUrl(place)}" target="_blank" rel="noopener noreferrer">${normalizeDeliveryMode(place.deliveryMode) === 'delivery_only' ? 'Xem khu vực bếp (Maps)' : hasExactPin ? 'Google Maps (đã ghim)' : 'Chỉ đường Maps'}</a>
     </div>
     <div class="detail-actions-secondary">
       <button class="btn btn-secondary btn-sm" type="button" id="detail-act-ate">Đã ăn</button>
       <button class="btn btn-secondary btn-sm" type="button" id="detail-act-fav">${fav ? '♥ Đã lưu' : '♡ Lưu'}</button>
-      ${place.phone ? `<a class="btn btn-jade btn-sm" href="tel:${escapeHtml(String(place.phone).replace(/[^\d+]/g, ''))}">Gọi quán</a>` : ''}
+      ${place.phone ? `<a class="btn btn-jade btn-sm" href="tel:${escapeHtml(String(place.phone).replace(/[^\d+]/g, ''))}">${normalizeDeliveryMode(place.deliveryMode) === 'none' ? 'Gọi quán' : 'Gọi đặt ship'}</a>` : ''}
       <button class="btn btn-secondary btn-sm" type="button" id="detail-act-review">Đánh giá 3 câu</button>
       <button class="btn btn-secondary btn-sm" type="button" id="detail-act-report">Báo sai</button>
     </div>
@@ -1372,6 +1406,18 @@ function renderPickView() {
                 return `<button class="chip foodtype-chip ${active ? 'active' : ''}" data-foodtype="${ft.id}" type="button">${escapeHtml(ft.label)}</button>`;
               })
               .join('')}
+          </div>
+        </div>
+
+        <div>
+          <div class="filter-group-label">
+            <span>Hình thức phục vụ / Ship</span>
+          </div>
+          <div class="chip-row">
+            ${DELIVERY_FILTERS.map((df) => {
+              const active = (ui.filters.deliveryFilter || 'all') === df.id;
+              return `<button class="chip ${active ? 'active' : ''}" data-delivery-filter="${df.id}" type="button">${escapeHtml(df.label)}</button>`;
+            }).join('')}
           </div>
         </div>
 
@@ -1522,6 +1568,14 @@ function renderPickView() {
     renderPickView();
   });
 
+  root.querySelectorAll('[data-delivery-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.filters.deliveryFilter = btn.dataset.deliveryFilter || 'all';
+      ui.wheelResult = null;
+      renderPickView();
+    });
+  });
+
   root.querySelectorAll('[data-tag]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (btn.dataset.vip === '1' && !isVipActive()) {
@@ -1552,6 +1606,7 @@ function renderPickView() {
 
   root.querySelector('#btn-reset-filters')?.addEventListener('click', () => {
     ui.filters.foodTypes = [];
+    ui.filters.deliveryFilter = 'all';
     ui.filters.priceTier = 'all';
     ui.filters.street = 'all';
     ui.filters.tags = [];
@@ -1603,6 +1658,7 @@ function renderPickView() {
           </div>`;
         stage.querySelector('#stage-reset-btn')?.addEventListener('click', () => {
           ui.filters.foodTypes = [];
+          ui.filters.deliveryFilter = 'all';
           ui.filters.priceTier = 'all';
           ui.filters.street = 'all';
           ui.filters.tags = [];
@@ -1677,6 +1733,7 @@ function renderPickView() {
       onDetail: openPlaceDetailModal,
       onReset: () => {
         ui.filters.foodTypes = [];
+        ui.filters.deliveryFilter = 'all';
         ui.filters.priceTier = 'all';
         ui.filters.street = 'all';
         ui.filters.tags = [];
@@ -1713,6 +1770,7 @@ function renderExploreView() {
       venueType: ui.exploreFilters.venueType,
       slot: ui.exploreFilters.slot,
       foodTypes: ui.exploreFilters.foodType === 'all' ? [] : [ui.exploreFilters.foodType],
+      deliveryFilter: ui.exploreFilters.deliveryFilter || 'all',
       street: ui.exploreFilters.street,
       search: ui.exploreFilters.search,
       userLocation: ui.userLocation,
@@ -1741,6 +1799,9 @@ function renderExploreView() {
       <select class="select" id="explore-venuetype" style="max-width:145px">
         <option value="all" ${ui.exploreFilters.venueType === 'all' ? 'selected' : ''}>Mọi loại hình</option>
         ${VENUE_TYPES.map((vt) => `<option value="${vt.id}" ${ui.exploreFilters.venueType === vt.id ? 'selected' : ''}>${vt.label}</option>`).join('')}
+      </select>
+      <select class="select" id="explore-delivery" style="max-width:155px">
+        ${DELIVERY_FILTERS.map((df) => `<option value="${df.id}" ${(ui.exploreFilters.deliveryFilter || 'all') === df.id ? 'selected' : ''}>${df.id === 'all' ? 'Mọi hình thức' : escapeHtml(df.label)}</option>`).join('')}
       </select>
       <select class="select" id="explore-foodtype" style="max-width:180px">
         <option value="all" ${ui.exploreFilters.foodType === 'all' ? 'selected' : ''}>Mọi loại món / nước</option>
@@ -1784,6 +1845,11 @@ function renderExploreView() {
   root.querySelector('#explore-venuetype')?.addEventListener('change', (e) => {
     ui.exploreFilters.venueType = e.target.value;
     ui.exploreFilters.foodType = 'all';
+    renderExploreView();
+  });
+
+  root.querySelector('#explore-delivery')?.addEventListener('change', (e) => {
+    ui.exploreFilters.deliveryFilter = e.target.value;
     renderExploreView();
   });
 
@@ -2050,6 +2116,20 @@ function renderSubmitView() {
           </div>
         </div>
 
+        <div class="field">
+          <label>Hình thức phục vụ / Ship *</label>
+          <div class="delivery-switch" id="sub-delivery-switch">
+            ${DELIVERY_MODES.map(
+              (dm) => `
+              <button type="button" class="delivery-btn ${normalizeDeliveryMode(ui.draftSubmit.deliveryMode) === dm.id ? 'active' : ''}" data-delivery-mode="${dm.id}">
+                <div class="delivery-btn-title">${escapeHtml(dm.label)}</div>
+                <div class="delivery-btn-desc">${escapeHtml(dm.desc)}</div>
+              </button>`
+            ).join('')}
+          </div>
+          <p class="form-hint" id="sub-delivery-hint" style="margin-top:6px;font-size:12px;color:var(--ink-muted)"></p>
+        </div>
+
         <div class="form-grid cols-2">
           <div class="field">
             <label for="sub-name">Tên quán *</label>
@@ -2069,20 +2149,20 @@ function renderSubmitView() {
             </select>
           </div>
           <div class="field">
-            <label for="sub-address">Địa chỉ quán *</label>
-            <input class="input" id="sub-address" required placeholder="VD: Số 125 đường Hùng Vương, tên phường/xã">
+            <label for="sub-address" id="sub-address-label">${normalizeDeliveryMode(ui.draftSubmit.deliveryMode) === 'delivery_only' ? 'Địa chỉ bếp / khu vực giao hàng *' : 'Địa chỉ quán *'}</label>
+            <input class="input" id="sub-address" required placeholder="${normalizeDeliveryMode(ui.draftSubmit.deliveryMode) === 'delivery_only' ? 'VD: Bếp tại đường Hùng Vương, nhận ship nội thành' : 'VD: Số 125 đường Hùng Vương, tên phường/xã'}">
           </div>
         </div>
 
         <div class="form-grid cols-2">
-          <div class="field">
+          <div class="field" id="sub-parking-field">
             <label for="sub-parking">Chỗ để xe *</label>
             <select class="select" id="sub-parking">
               ${PARKING_OPTIONS.map((pk) => `<option value="${pk.id}">${escapeHtml(pk.label)}</option>`).join('')}
             </select>
           </div>
           <div class="field">
-            <label for="sub-phone">Số điện thoại liên hệ (không bắt buộc)</label>
+            <label for="sub-phone" id="sub-phone-label">${normalizeDeliveryMode(ui.draftSubmit.deliveryMode) === 'none' ? 'Số điện thoại liên hệ (không bắt buộc)' : 'Số điện thoại đặt ship (khuyên nhập)'}</label>
             <input class="input tabular" id="sub-phone" type="tel" placeholder="VD: 0912 345 678">
           </div>
         </div>
@@ -2180,7 +2260,7 @@ function renderSubmitView() {
 
         <div class="field">
           <div class="location-box">
-            <label for="sub-maps-input" style="margin:0">Vị trí quán trên Google Maps (bắt buộc) *</label>
+            <label for="sub-maps-input" id="sub-maps-label" style="margin:0">${normalizeDeliveryMode(ui.draftSubmit.deliveryMode) === 'delivery_only' ? 'Vị trí bếp / khu vực giao hàng trên Google Maps (bắt buộc) *' : 'Vị trí quán trên Google Maps (bắt buộc) *'}</label>
             <div class="location-actions">
               <button class="btn btn-jade btn-sm" id="sub-gps-btn" type="button">Lấy vị trí hiện tại (GPS)</button>
               <a class="btn btn-secondary btn-sm" href="${buildMapsExploreUrl(area.id === ALL_AREAS_ID ? area.province : `${area.ward}, ${area.province}`)}" target="_blank" rel="noopener noreferrer">Mở Google Maps lấy link</a>
@@ -2450,6 +2530,53 @@ function renderSubmitView() {
     },
   });
 
+  const syncSubmitDeliveryUi = () => {
+    const mode = normalizeDeliveryMode(ui.draftSubmit.deliveryMode);
+    const isOnlyShip = mode === 'delivery_only';
+    root.querySelectorAll('#sub-delivery-switch [data-delivery-mode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.deliveryMode === mode);
+    });
+    const hintEl = root.querySelector('#sub-delivery-hint');
+    if (hintEl) {
+      hintEl.textContent = isOnlyShip
+        ? 'Quán sẽ gắn nhãn "Chỉ bán ship" — tự động ẩn chỗ để xe & khuyến khích ghi SĐT đặt ship.'
+        : mode === 'both'
+          ? 'Quán sẽ gắn nhãn "Có ship" — hiển thị cho cả khách ăn tại quán lẫn khách đặt ship.'
+          : '';
+    }
+    const addrLabel = root.querySelector('#sub-address-label');
+    const addrInput = root.querySelector('#sub-address');
+    if (addrLabel) addrLabel.textContent = isOnlyShip ? 'Địa chỉ bếp / khu vực giao hàng *' : 'Địa chỉ quán *';
+    if (addrInput) {
+      addrInput.placeholder = isOnlyShip
+        ? 'VD: Bếp tại đường Hùng Vương, nhận ship nội thành'
+        : 'VD: Số 125 đường Hùng Vương, tên phường/xã';
+    }
+    const phoneLabel = root.querySelector('#sub-phone-label');
+    if (phoneLabel) {
+      phoneLabel.textContent = mode === 'none'
+        ? 'Số điện thoại liên hệ (không bắt buộc)'
+        : 'Số điện thoại đặt ship (khuyên nhập)';
+    }
+    const mapsLabel = root.querySelector('#sub-maps-label');
+    if (mapsLabel) {
+      mapsLabel.textContent = isOnlyShip
+        ? 'Vị trí bếp / khu vực giao hàng trên Google Maps (bắt buộc) *'
+        : 'Vị trí quán trên Google Maps (bắt buộc) *';
+    }
+    const parkingField = root.querySelector('#sub-parking-field');
+    const parkingSel = root.querySelector('#sub-parking');
+    if (parkingField) parkingField.style.opacity = isOnlyShip ? '0.6' : '1';
+    if (parkingSel) parkingSel.disabled = isOnlyShip;
+  };
+  root.querySelectorAll('#sub-delivery-switch [data-delivery-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.draftSubmit.deliveryMode = btn.dataset.deliveryMode || 'none';
+      syncSubmitDeliveryUi();
+    });
+  });
+  syncSubmitDeliveryUi();
+
   root.querySelectorAll('[data-hours-preset]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const next = btn.dataset.hoursPreset
@@ -2517,14 +2644,18 @@ function renderSubmitView() {
     const selectedAreaObj = AREAS.find((a) => a.id === selectedAreaId) || AREAS[0];
     ui.draftSubmit.areaId = selectedAreaId;
     const street = inferStreetFromAddress(address, selectedAreaObj);
+    const deliveryMode = normalizeDeliveryMode(ui.draftSubmit.deliveryMode);
+    const isDeliveryOnlyPlace = deliveryMode === 'delivery_only';
     const parkingId = root.querySelector('#sub-parking').value;
     const parkingObj = PARKING_OPTIONS.find((pk) => pk.id === parkingId) || PARKING_OPTIONS[0];
-    const parking = parkingObj.label;
+    const parking = isDeliveryOnlyPlace ? DELIVERY_ONLY_PARKING_LABEL : parkingObj.label;
     const priceMin = Number(root.querySelector('#sub-pmin').value) || 30000;
     const priceMax = Math.max(priceMin, Number(root.querySelector('#sub-pmax').value) || 55000);
     const reason = root.querySelector('#sub-reason').value.trim();
-    const tags = Array.from(tagsBoxEl.querySelectorAll('[data-sub-tag].active')).map((b) => b.dataset.subTag);
-    if (parkingObj.hasCar && !tags.includes('do-o-to')) tags.push('do-o-to');
+    const tags = Array.from(tagsBoxEl.querySelectorAll('[data-sub-tag].active'))
+      .map((b) => b.dataset.subTag)
+      .filter((t) => !(isDeliveryOnlyPlace && t === 'do-o-to'));
+    if (!isDeliveryOnlyPlace && parkingObj.hasCar && !tags.includes('do-o-to')) tags.push('do-o-to');
     const avg = (priceMin + priceMax) / 2;
     const priceTier = avg <= 45000 ? 'low' : avg <= 95000 ? 'mid' : 'high';
     const coverImage = ui.draftSubmit.coverImage.dataUrl;
@@ -2559,6 +2690,7 @@ function renderSubmitView() {
           closeHour,
           timeRanges,
           openDays: [...(ui.draftSubmit.openDays?.length ? ui.draftSubmit.openDays : ALL_OPEN_DAYS)],
+          deliveryMode,
           tags,
           coverImage,
           venueImage,
@@ -2596,6 +2728,7 @@ function renderSubmitView() {
       selectedFoodTypes: [],
       timeRanges: [{ openTime: '06:30', closeTime: '10:30' }],
       openDays: [...ALL_OPEN_DAYS],
+      deliveryMode: 'none',
       coverImage: null,
       venueImage: null,
       venueImage2: null,
@@ -3021,15 +3154,27 @@ function renderAccountView() {
           </div>
           <div class="hours-box" id="own-open-days-box"></div>
           <div class="field">
+            <label>Hình thức phục vụ / Ship</label>
+            <div class="delivery-switch" id="own-delivery-switch">
+              ${DELIVERY_MODES.map(
+                (dm) => `
+                <button type="button" class="delivery-btn ${normalizeDeliveryMode(myPlace.deliveryMode) === dm.id ? 'active' : ''}" data-delivery-mode="${dm.id}" ${canEditThisPlace ? '' : 'disabled'}>
+                  <div class="delivery-btn-title">${escapeHtml(dm.label)}</div>
+                  <div class="delivery-btn-desc">${escapeHtml(dm.desc)}</div>
+                </button>`
+              ).join('')}
+            </div>
+          </div>
+          <div class="field">
             <label for="own-reason">Mô tả ngắn / món nổi bật</label>
             <input class="input" id="own-reason" maxlength="500" value="${escapeHtml(myPlace.reason)}" ${canEditThisPlace ? '' : 'disabled'}>
           </div>
           <div class="field">
-            <label for="own-phone">Số điện thoại liên hệ (không bắt buộc)</label>
+            <label for="own-phone" id="own-phone-label">${normalizeDeliveryMode(myPlace.deliveryMode) === 'none' ? 'Số điện thoại liên hệ (không bắt buộc)' : 'Số điện thoại đặt ship (khuyên nhập)'}</label>
             <input class="input tabular" id="own-phone" type="tel" maxlength="30" value="${escapeHtml(myPlace.phone || '')}" placeholder="VD: 0912 345 678" ${canEditThisPlace ? '' : 'disabled'}>
           </div>
           <div class="form-grid cols-2">
-            <div class="field">
+            <div class="field" id="own-parking-field">
               <label for="own-parking">Chỗ để xe</label>
               <select class="select" id="own-parking" ${canEditThisPlace ? '' : 'disabled'}>
                 ${PARKING_OPTIONS.map((pk) => `<option value="${pk.id}" ${myPlace.parking === pk.label ? 'selected' : ''}>${escapeHtml(pk.label)}</option>`).join('')}
@@ -3054,6 +3199,32 @@ function renderAccountView() {
       closeTime: formatHour(r.closeHour),
     }));
     let ownDraftOpenDays = getPlaceOpenDays(myPlace);
+    let ownDraftDeliveryMode = normalizeDeliveryMode(myPlace.deliveryMode);
+    const syncOwnDeliveryUi = () => {
+      const isOnlyShip = ownDraftDeliveryMode === 'delivery_only';
+      body.querySelectorAll('#own-delivery-switch [data-delivery-mode]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.deliveryMode === ownDraftDeliveryMode);
+      });
+      const phoneLabel = body.querySelector('#own-phone-label');
+      if (phoneLabel) {
+        phoneLabel.textContent = ownDraftDeliveryMode === 'none'
+          ? 'Số điện thoại liên hệ (không bắt buộc)'
+          : 'Số điện thoại đặt ship (khuyên nhập)';
+      }
+      const parkingField = body.querySelector('#own-parking-field');
+      const parkingSel = body.querySelector('#own-parking');
+      if (parkingField) parkingField.style.opacity = isOnlyShip ? '0.6' : '1';
+      if (parkingSel) parkingSel.disabled = !canEditThisPlace || isOnlyShip;
+    };
+    body.querySelectorAll('#own-delivery-switch [data-delivery-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!canEditThisPlace) return;
+        ownDraftDeliveryMode = btn.dataset.deliveryMode || 'none';
+        syncOwnDeliveryUi();
+      });
+    });
+    syncOwnDeliveryUi();
+
     mountTimeRangeEditor({
       listEl: body.querySelector('#own-hours-list'),
       addBtn: body.querySelector('#own-add-hours'),
@@ -3090,13 +3261,15 @@ function renderAccountView() {
         showToast('Hãy chọn đầy đủ giờ mở cửa và đóng cửa cho mọi cung giờ!', 'warn');
         return;
       }
+      const isOnlyShip = ownDraftDeliveryMode === 'delivery_only';
       const parkingId = body.querySelector('#own-parking').value;
       const parkingObj = PARKING_OPTIONS.find((pk) => pk.id === parkingId) || PARKING_OPTIONS[0];
       const voucher = body.querySelector('#own-voucher').value.trim();
       const selectedFt = Array.from(body.querySelectorAll('[data-own-ft].active')).map((b) => b.dataset.ownFt);
       const tags = [...(myPlace.tags || [])];
-      if (parkingObj.hasCar && !tags.includes('do-o-to')) tags.push('do-o-to');
-      const nextTags = parkingObj.hasCar ? tags : tags.filter((t) => t !== 'do-o-to');
+      const hasCar = !isOnlyShip && parkingObj.hasCar;
+      if (hasCar && !tags.includes('do-o-to')) tags.push('do-o-to');
+      const nextTags = hasCar ? tags : tags.filter((t) => t !== 'do-o-to');
 
       btn.disabled = true;
       btn.textContent = 'Đang lưu...';
@@ -3104,7 +3277,8 @@ function renderAccountView() {
         const updates = {
           reason,
           phone,
-          parking: parkingObj.label,
+          parking: isOnlyShip ? DELIVERY_ONLY_PARKING_LABEL : parkingObj.label,
+          deliveryMode: ownDraftDeliveryMode,
           tags: nextTags,
           voucher,
           timeRanges: parsedHours.ranges,
@@ -3173,7 +3347,7 @@ function renderAccountView() {
               <div class="row-main">
                 <div class="row-title">${escapeHtml(p.name)}</div>
                 <div class="row-sub">${getVenueTypeLabel(p.venueType)} · ${escapeHtml((p.foodTypes || []).map((id) => getFoodTypeLabel(id, s.customFoodTypes)).join(', ') || 'Chưa phân loại')} · ${escapeHtml(p.address || p.street)}${p.phone ? ` · SĐT: ${escapeHtml(p.phone)}` : ''} · ${formatPriceRange(p)} · Gửi bởi ${escapeHtml(p.submittedBy)}</div>
-                <div class="row-sub tabular" style="color:var(--jade);font-weight:700">Giờ mở: ${escapeHtml(formatOpenHours(p))} · ${escapeHtml(formatOpenDays(p))} (Tự xếp: ${escapeHtml(slotText)})</div>
+                <div class="row-sub tabular" style="color:var(--jade);font-weight:700">Giờ mở: ${escapeHtml(formatOpenHours(p))} · ${escapeHtml(formatOpenDays(p))} · ${escapeHtml(getDeliveryModeMeta(p.deliveryMode).detailLabel)} (Tự xếp: ${escapeHtml(slotText)})</div>
                 <div class="row-sub" style="color:var(--ink-primary)">${escapeHtml(p.reason)}</div>
                 <div class="admin-thumb-strip">
                   ${thumbs.map((t) => `<div class="admin-thumb-item"><img src="${t.src}" alt="${t.label} của ${escapeHtml(p.name)}"><span>${t.label}</span></div>`).join('')}

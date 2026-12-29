@@ -327,6 +327,10 @@ function sanitizeOpenDays(rawList) {
   return DEFAULT_OPEN_DAYS.filter((d) => seen.has(d));
 }
 
+function sanitizeDeliveryMode(val) {
+  return val === 'both' || val === 'delivery_only' ? val : 'none';
+}
+
 function mapPlaceDoc(d) {
   const data = d.data() || {};
   const coverImage = data.coverImage || '';
@@ -337,6 +341,7 @@ function mapPlaceDoc(d) {
   const closeHour = clampHour(data.closeHour);
   const timeRanges = sanitizeTimeRanges(data.timeRanges, openHour, closeHour);
   const openDays = sanitizeOpenDays(data.openDays);
+  const deliveryMode = sanitizeDeliveryMode(data.deliveryMode);
   return {
     id: d.id,
     name: data.name || '',
@@ -352,6 +357,7 @@ function mapPlaceDoc(d) {
     closeHour,
     timeRanges,
     openDays,
+    deliveryMode,
     priceMin: Number(data.priceMin) || 0,
     priceMax: Number(data.priceMax) || 0,
     priceTier: ['low', 'mid', 'high'].includes(data.priceTier) ? data.priceTier : 'mid',
@@ -446,6 +452,7 @@ export async function createCloudPlace(input, { status = 'pending', submittedBy 
   const firstClose = clampHour(input.closeHour);
   const timeRanges = sanitizeTimeRanges(input.timeRanges, firstOpen, firstClose);
   const openDays = sanitizeOpenDays(input.openDays);
+  const deliveryMode = sanitizeDeliveryMode(input.deliveryMode);
 
   const payload = {
     name: String(input.name || '').trim().slice(0, 120),
@@ -461,6 +468,7 @@ export async function createCloudPlace(input, { status = 'pending', submittedBy 
     closeHour: timeRanges[0].closeHour,
     timeRanges,
     openDays,
+    deliveryMode,
     priceMin: Math.max(0, Math.min(10000000, Math.round(Number(input.priceMin) || 0))),
     priceMax: Math.max(
       Math.max(0, Math.min(10000000, Math.round(Number(input.priceMin) || 0))),
@@ -514,6 +522,9 @@ export async function updateCloudPlace(placeId, updates) {
   }
   if ('openDays' in updates && Array.isArray(updates.openDays) && updates.openDays.length) {
     allowed.openDays = sanitizeOpenDays(updates.openDays);
+  }
+  if ('deliveryMode' in updates) {
+    allowed.deliveryMode = sanitizeDeliveryMode(updates.deliveryMode);
   }
   if ('parking' in updates) allowed.parking = String(updates.parking || '').trim().slice(0, 120);
   if ('tags' in updates) allowed.tags = (Array.isArray(updates.tags) ? updates.tags : []).slice(0, 15).map((x) => String(x).slice(0, 40));

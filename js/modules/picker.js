@@ -1,8 +1,12 @@
-import { getFoodTypeLabel } from '../config.js';
+import { getFoodTypeLabel, normalizeDeliveryMode } from '../config.js';
 import { hasEatenRecently, getLastEatenAt } from '../services/store.js';
 import { getPlaceDistanceKm } from './location.js';
 
 export const MAX_OPEN_HOURS_RANGES = 6;
+
+export function isDeliveryOnly(place) {
+  return normalizeDeliveryMode(place?.deliveryMode) === 'delivery_only';
+}
 
 /** Thứ tự ngày trong tuần theo thói quen Việt Nam: Thứ 2 -> Chủ nhật (giá trị khớp Date.getDay(): 0 = CN, 1 = T2..6 = T7) */
 export const ALL_OPEN_DAYS = [1, 2, 3, 4, 5, 6, 0];
@@ -333,6 +337,15 @@ export function filterPlaces(places, filters, antiRepeatDays, customFoodTypes = 
     .filter((p) => {
       if (!filters.onlyOpen) return true;
       return isPlaceOpenNow(p);
+    })
+    .filter((p) => {
+      const df = filters.deliveryFilter || 'all';
+      if (df === 'all') return true;
+      const mode = normalizeDeliveryMode(p.deliveryMode);
+      if (df === 'dine_in') return mode !== 'delivery_only';
+      if (df === 'has_delivery') return mode === 'both' || mode === 'delivery_only';
+      if (df === 'delivery_only') return mode === 'delivery_only';
+      return true;
     })
     .filter((p) => {
       if (!filters.freshMode) return true;

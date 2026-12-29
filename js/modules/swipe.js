@@ -1,3 +1,4 @@
+import { getDeliveryModeMeta, normalizeDeliveryMode } from '../config.js';
 import { formatOpenDaysShort, formatOpenHours, isPlaceOpenNow } from './picker.js';
 
 function escapeHtml(str = '') {
@@ -66,7 +67,14 @@ export function renderSwipeDeck(container, places, handlers) {
             <div class="place-media" style="height:196px;flex-shrink:0">
               <img src="${safeImage}" alt="${safeName}">
               <div class="place-media-top">
-                <span class="media-pill ${open ? 'open' : 'closed'}">${open ? 'Đang mở' : 'Ngoài giờ'}</span>
+                <div class="media-pill-group">
+                  <span class="media-pill ${open ? 'open' : 'closed'}">${open ? 'Đang mở' : 'Ngoài giờ'}</span>
+                  ${normalizeDeliveryMode(current.deliveryMode) === 'delivery_only'
+                    ? `<span class="media-pill delivery-only">${escapeHtml(getDeliveryModeMeta('delivery_only').shortLabel)}</span>`
+                    : normalizeDeliveryMode(current.deliveryMode) === 'both'
+                      ? `<span class="media-pill has-delivery">${escapeHtml(getDeliveryModeMeta('both').shortLabel)}</span>`
+                      : ''}
+                </div>
                 <span class="media-pill">${index + 1}/${places.length}${safeDist}</span>
               </div>
             </div>
@@ -82,7 +90,7 @@ export function renderSwipeDeck(container, places, handlers) {
                   <span class="place-basic-value">${safeCuisine}</span>
                 </div>
                 <div class="place-basic-item">
-                  <span class="place-basic-label">Địa chỉ</span>
+                  <span class="place-basic-label">${normalizeDeliveryMode(current.deliveryMode) === 'delivery_only' ? 'Khu giao' : 'Địa chỉ'}</span>
                   <span class="place-basic-value">${safeAddress}</span>
                 </div>
               </div>
