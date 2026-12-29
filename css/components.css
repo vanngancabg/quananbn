@@ -454,6 +454,18 @@
   grid-template-columns: 1fr 1fr;
 }
 
+.modal-gallery.cols-3 {
+  grid-template-columns: 1fr 1fr;
+}
+
+.modal-gallery.cols-3 .gallery-item:first-child {
+  grid-column: 1 / -1;
+}
+
+.modal-gallery.cols-3 .gallery-item:first-child img {
+  aspect-ratio: 16 / 9;
+}
+
 .modal-gallery img {
   width: 100%;
   aspect-ratio: 4 / 3;
@@ -486,6 +498,15 @@
   .upload-slot-grid {
     grid-template-columns: 1fr 1fr;
   }
+  .upload-slot-grid.has-double {
+    grid-template-columns: 1fr 1.65fr;
+  }
+}
+
+.venue-slot-subgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
 
 .upload-slot-card {

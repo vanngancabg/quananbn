@@ -108,7 +108,8 @@ const ui = {
     openTime: '06:30',
     closeTime: '10:30',
     coverImage: null, // { dataUrl, sizeKB, name } — bắt buộc, hiển thị làm ảnh bìa
-    venueImage: null, // { dataUrl, sizeKB, name } — tùy chọn, ảnh không gian/mặt tiền quán
+    venueImage: null, // { dataUrl, sizeKB, name } — tùy chọn, ảnh quán 1
+    venueImage2: null, // { dataUrl, sizeKB, name } — tùy chọn, ảnh quán 2
     locationInput: '',
     locationResult: null, // { valid, location?, error? }
     gpsLoading: false,
@@ -240,14 +241,8 @@ function choosePlace(place) {
       });
     }
   });
-  const galleryItems = place.coverImage
-    ? [
-        { src: place.coverImage, label: 'Ảnh bìa' },
-        ...(place.venueImage ? [{ src: place.venueImage, label: 'Ảnh quán' }] : []),
-      ]
-    : (Array.isArray(place.images) && place.images.length ? place.images : [place.image]).map(
-        (src, i) => ({ src, label: i === 0 ? 'Ảnh bìa' : 'Ảnh quán' })
-      );
+  const galleryItems = getPlaceGalleryItems(place);
+  const galleryClass = galleryItems.length >= 3 ? 'cols-3' : galleryItems.length === 2 ? 'cols-2' : '';
   const hasExactPin = Boolean(place.location?.mapsUrl || Number.isFinite(place.location?.lat));
   showToast(`Đã chốt "${place.name}"!`, 'success');
   openModal(`
@@ -258,7 +253,7 @@ function choosePlace(place) {
       </div>
       <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
     </div>
-    <div class="modal-gallery ${galleryItems.length > 1 ? 'cols-2' : ''}">
+    <div class="modal-gallery ${galleryClass}">
       ${galleryItems
         .map(
           (item) => `
@@ -639,14 +634,20 @@ function openVipCheckoutModal(plan, kind = 'vip') {
 
 function getPlaceGalleryItems(place) {
   if (place.coverImage) {
+    const venueUrls = [place.venueImage, place.venueImage2].filter(Boolean);
     return [
       { src: place.coverImage, label: 'Ảnh bìa' },
-      ...(place.venueImage ? [{ src: place.venueImage, label: 'Ảnh quán' }] : []),
+      ...venueUrls.map((src, i) => ({
+        src,
+        label: venueUrls.length > 1 ? `Ảnh quán ${i + 1}` : 'Ảnh quán',
+      })),
     ];
   }
-  return (Array.isArray(place.images) && place.images.length ? place.images : [place.image]).map(
-    (src, i) => ({ src, label: i === 0 ? 'Ảnh bìa' : 'Ảnh quán' })
-  );
+  const list = Array.isArray(place.images) && place.images.length ? place.images : [place.image];
+  return list.filter(Boolean).map((src, i) => ({
+    src,
+    label: i === 0 ? 'Ảnh bìa' : (list.length > 2 ? `Ảnh quán ${i}` : 'Ảnh quán'),
+  }));
 }
 
 function getMainDishText(place, customFoodTypes = []) {
@@ -1084,7 +1085,7 @@ function openPlaceDetailModal(place) {
       <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
     </div>
 
-    <div class="modal-gallery ${galleryItems.length > 1 ? 'cols-2' : ''}">
+    <div class="modal-gallery ${galleryItems.length >= 3 ? 'cols-3' : galleryItems.length === 2 ? 'cols-2' : ''}">
       ${galleryItems
         .map(
           (item) => `
@@ -1792,10 +1793,10 @@ function renderSubmitView() {
         <div class="field">
           <div class="upload-box" id="sub-upload-box">
             <div class="upload-header-row">
-              <label style="margin:0">Ảnh thật của quán (tối đa 02 ảnh) *</label>
+              <label style="margin:0">Ảnh thật của quán (1 ảnh bìa + tối đa 02 ảnh quán) *</label>
               <span class="badge badge-neutral" id="sub-photo-count">0/${MAX_PLACE_PHOTOS} ảnh</span>
             </div>
-            <div class="upload-slot-grid">
+            <div class="upload-slot-grid has-double">
               <div class="upload-slot-card">
                 <div class="upload-slot-head">
                   <span class="upload-slot-title">1. Ảnh bìa *</span>
@@ -1807,15 +1808,23 @@ function renderSubmitView() {
               </div>
               <div class="upload-slot-card">
                 <div class="upload-slot-head">
-                  <span class="upload-slot-title">2. Ảnh quán</span>
+                  <span class="upload-slot-title">2. Ảnh quán (tối đa 02 ảnh)</span>
                   <span class="badge badge-neutral">Tùy chọn</span>
                 </div>
-                <div id="sub-venue-slot"></div>
-                <input id="sub-venue-input" type="file" accept="image/*" style="display:none">
-                <span class="upload-hint">Ảnh mặt tiền hoặc không gian quán để mọi người dễ nhận ra.</span>
+                <div class="venue-slot-subgrid">
+                  <div>
+                    <div id="sub-venue-slot"></div>
+                    <input id="sub-venue-input" type="file" accept="image/*" style="display:none">
+                  </div>
+                  <div>
+                    <div id="sub-venue2-slot"></div>
+                    <input id="sub-venue2-input" type="file" accept="image/*" style="display:none">
+                  </div>
+                </div>
+                <span class="upload-hint">Ảnh mặt tiền, không gian hoặc menu để mọi người dễ nhận ra.</span>
               </div>
             </div>
-            <p class="upload-hint">Tự động nén gọn (dưới ~270 KB/ảnh) để tải nhanh trên 4G và lưu trực tiếp cùng thông tin quán trên <strong>Firebase Firestore</strong>.</p>
+            <p class="upload-hint">Tự động nén gọn (dưới ~195 KB/ảnh) để tải nhanh trên 4G và lưu trực tiếp cùng thông tin quán trên <strong>Firebase Firestore</strong>.</p>
           </div>
         </div>
 
@@ -1853,15 +1862,17 @@ function renderSubmitView() {
   const photoCountBadge = root.querySelector('#sub-photo-count');
   const coverSlot = root.querySelector('#sub-cover-slot');
   const venueSlot = root.querySelector('#sub-venue-slot');
+  const venue2Slot = root.querySelector('#sub-venue2-slot');
   const coverInput = root.querySelector('#sub-cover-input');
   const venueInput = root.querySelector('#sub-venue-input');
+  const venue2Input = root.querySelector('#sub-venue2-input');
 
   function renderSinglePhotoSlot(slotEl, inputEl, imgObj, slotKey, labelText) {
     if (!imgObj) {
       slotEl.innerHTML = `
         <button type="button" class="upload-slot-empty" style="width:100%" data-pick-slot="${slotKey}">
           <strong style="color:var(--ink-primary)">Chụp / chọn ${labelText}</strong>
-          <span>JPG, PNG, WebP (tối đa 1 ảnh)</span>
+          <span>JPG, PNG, WebP</span>
         </button>`;
       slotEl.querySelector('[data-pick-slot]')?.addEventListener('click', () => inputEl.click());
       return;
@@ -1881,11 +1892,15 @@ function renderSubmitView() {
   }
 
   function syncPhotoUI() {
-    const count = (ui.draftSubmit.coverImage ? 1 : 0) + (ui.draftSubmit.venueImage ? 1 : 0);
+    const count =
+      (ui.draftSubmit.coverImage ? 1 : 0) +
+      (ui.draftSubmit.venueImage ? 1 : 0) +
+      (ui.draftSubmit.venueImage2 ? 1 : 0);
     photoCountBadge.textContent = `${count}/${MAX_PLACE_PHOTOS} ảnh`;
     photoCountBadge.className = `badge ${ui.draftSubmit.coverImage ? 'badge-fresh' : 'badge-neutral'}`;
     renderSinglePhotoSlot(coverSlot, coverInput, ui.draftSubmit.coverImage, 'coverImage', 'ảnh bìa');
-    renderSinglePhotoSlot(venueSlot, venueInput, ui.draftSubmit.venueImage, 'venueImage', 'ảnh quán');
+    renderSinglePhotoSlot(venueSlot, venueInput, ui.draftSubmit.venueImage, 'venueImage', 'ảnh quán 1');
+    renderSinglePhotoSlot(venue2Slot, venue2Input, ui.draftSubmit.venueImage2, 'venueImage2', 'ảnh quán 2');
   }
 
   async function handleSlotFileChange(e, slotKey, labelText) {
@@ -1902,7 +1917,8 @@ function renderSubmitView() {
   }
 
   coverInput?.addEventListener('change', (e) => handleSlotFileChange(e, 'coverImage', 'ảnh bìa'));
-  venueInput?.addEventListener('change', (e) => handleSlotFileChange(e, 'venueImage', 'ảnh quán'));
+  venueInput?.addEventListener('change', (e) => handleSlotFileChange(e, 'venueImage', 'ảnh quán 1'));
+  venue2Input?.addEventListener('change', (e) => handleSlotFileChange(e, 'venueImage2', 'ảnh quán 2'));
   syncPhotoUI();
 
   const mapsInput = root.querySelector('#sub-maps-input');
@@ -2165,8 +2181,8 @@ function renderSubmitView() {
     const avg = (priceMin + priceMax) / 2;
     const priceTier = avg <= 45000 ? 'low' : avg <= 95000 ? 'mid' : 'high';
     const coverImage = ui.draftSubmit.coverImage.dataUrl;
-    const venueImage = ui.draftSubmit.venueImage ? ui.draftSubmit.venueImage.dataUrl : null;
-    const uploadedImages = venueImage ? [coverImage, venueImage] : [coverImage];
+    const venueImage = ui.draftSubmit.venueImage ? ui.draftSubmit.venueImage.dataUrl : '';
+    const venueImage2 = ui.draftSubmit.venueImage2 ? ui.draftSubmit.venueImage2.dataUrl : '';
     const location = ui.draftSubmit.locationResult.location;
 
     const slotText = selectedSlots.map((id) => MEAL_SLOTS.find((m) => m.id === id)?.label || id).join(', ');
@@ -2196,7 +2212,8 @@ function renderSubmitView() {
           closeHour,
           tags,
           coverImage,
-          venueImage: venueImage || '',
+          venueImage,
+          venueImage2,
           location,
           reason,
           parking,
@@ -2231,6 +2248,7 @@ function renderSubmitView() {
       closeTime: '10:30',
       coverImage: null,
       venueImage: null,
+      venueImage2: null,
       locationInput: '',
       locationResult: null,
       gpsLoading: false,
@@ -2800,10 +2818,7 @@ function renderAccountView() {
       const pendingHtml = pendingPlaces.length
         ? `<div class="stack-list">${pendingPlaces
             .map((p) => {
-              const thumbs = [
-                ...(p.coverImage ? [{ src: p.coverImage, label: 'Ảnh bìa' }] : []),
-                ...(p.venueImage ? [{ src: p.venueImage, label: 'Ảnh quán' }] : []),
-              ];
+              const thumbs = getPlaceGalleryItems(p);
               const slotText = (p.slots || []).map((id) => MEAL_SLOTS.find((m) => m.id === id)?.label || id).join(', ');
               return `
             <div class="row-item" style="align-items:flex-start">

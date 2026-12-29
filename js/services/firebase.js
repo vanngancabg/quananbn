@@ -139,8 +139,8 @@ function sanitizeHttpsUrl(url = '', maxLen = 500) {
 
 function sanitizePlaceImage(val = '') {
   const s = String(val || '').trim();
-  if (!s || s.length > 420000) return '';
-  if (/^https:\/\//i.test(s) || /^data:image\/(jpeg|jpg|webp);base64,/i.test(s)) {
+  if (!s || s.length > 280000) return '';
+  if ((s.length <= 2000 && /^https:\/\//i.test(s)) || /^data:image\/(jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(s)) {
     return s;
   }
   return '';
@@ -292,6 +292,8 @@ function mapPlaceDoc(d) {
   const data = d.data() || {};
   const coverImage = data.coverImage || '';
   const venueImage = data.venueImage || '';
+  const venueImage2 = data.venueImage2 || '';
+  const images = [coverImage, venueImage, venueImage2].filter(Boolean);
   return {
     id: d.id,
     name: data.name || '',
@@ -315,8 +317,9 @@ function mapPlaceDoc(d) {
     voucher: data.voucher || '',
     coverImage,
     venueImage,
+    venueImage2,
     image: coverImage,
-    images: venueImage ? [coverImage, venueImage] : coverImage ? [coverImage] : [],
+    images,
     location: data.location || {},
     verified: Boolean(data.verified),
     status: data.status === 'approved' ? 'approved' : 'pending',
@@ -389,6 +392,7 @@ export async function createCloudPlace(input, { status = 'pending', submittedBy 
   const coverImage = sanitizePlaceImage(input.coverImage);
   if (!coverImage) throw new Error('Ảnh bìa không hợp lệ hoặc quá dung lượng.');
   const venueImage = sanitizePlaceImage(input.venueImage || '');
+  const venueImage2 = sanitizePlaceImage(input.venueImage2 || '');
 
   const payload = {
     name: String(input.name || '').trim().slice(0, 120),
@@ -415,6 +419,7 @@ export async function createCloudPlace(input, { status = 'pending', submittedBy 
     voucher: String(input.voucher || '').trim().slice(0, 200),
     coverImage,
     venueImage,
+    venueImage2,
     location: sanitizeLocation(input.location || {}),
     verified: isFirebaseAdminUser(user) ? Boolean(input.verified) : false,
     status: status === 'approved' ? 'approved' : 'pending',

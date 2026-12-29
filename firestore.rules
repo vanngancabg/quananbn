@@ -61,11 +61,11 @@ service cloud.firestore {
 
     function isValidPlaceImage(val, required) {
       return val is string
-        && val.size() <= 420000
+        && val.size() <= 280000
         && (
           (!required && val == '')
-          || val.matches('^https://.*')
-          || val.matches('^data:image/(jpeg|jpg|webp);base64,.*')
+          || (val.size() <= 2000 && val.matches('^https://.*'))
+          || val.matches('^data:image/(jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$')
         );
     }
 
@@ -125,6 +125,7 @@ service cloud.firestore {
           'voucher',
           'coverImage',
           'venueImage',
+          'venueImage2',
           'location',
           'verified',
           'status',
@@ -156,6 +157,7 @@ service cloud.firestore {
         && (!('voucher' in data) || (data.voucher is string && data.voucher.size() <= 200))
         && isValidPlaceImage(data.coverImage, true)
         && (!('venueImage' in data) || isValidPlaceImage(data.venueImage, false))
+        && (!('venueImage2' in data) || isValidPlaceImage(data.venueImage2, false))
         && (!('location' in data) || isValidLocation(data.location))
         && data.verified is bool
         && data.status in ['approved', 'pending']
