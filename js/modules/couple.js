@@ -52,7 +52,7 @@ export function renderCoupleMatch(container, places, handlers) {
             <h3 class="place-title">${p.name}</h3>
             <div class="place-meta tabular">
               <span>${p.street}</span>
-              <span>• ${p.distanceKm} km</span>
+              ${p._distanceLabel ? `<span>• ${p._distanceLabel}</span>` : ''}
               <span>• ${formatPriceRange(p)}</span>
             </div>
             <div class="place-reason">${p.reason}</div>
@@ -128,7 +128,7 @@ export function renderCoupleMatch(container, places, handlers) {
             <div class="row-item">
               <div class="row-main">
                 <div class="row-title">${p.name}</div>
-                <div class="row-sub">${p.street} · ${formatPriceRange(p)} · ${p.distanceKm} km</div>
+                <div class="row-sub">${p.street} · ${formatPriceRange(p)}${p._distanceLabel ? ` · ${p._distanceLabel}` : ''}</div>
               </div>
               <button class="btn btn-primary btn-sm couple-go" data-id="${p.id}">Chốt đi!</button>
             </div>`

@@ -1,5 +1,6 @@
 import { getFoodTypeLabel } from '../config.js';
 import { hasEatenRecently, getLastEatenAt } from '../services/store.js';
+import { getPlaceDistanceKm } from './location.js';
 
 export const MAX_OPEN_HOURS_RANGES = 6;
 
@@ -212,9 +213,11 @@ export function getPlaceFreshStatus(placeId, antiRepeatDays) {
 }
 
 export function filterPlaces(places, filters, antiRepeatDays, customFoodTypes = []) {
-  return places
+  const userLocation = filters.userLocation || null;
+  const sortByNearest = Boolean(filters.sortByNearest && userLocation);
+  const filtered = places
     .filter((p) => p.status === 'approved')
-    .filter((p) => !filters.areaId || p.areaId === filters.areaId)
+    .filter((p) => !filters.areaId || filters.areaId === 'all' || p.areaId === filters.areaId)
     .filter((p) => {
       if (!filters.venueType || filters.venueType === 'all') return true;
       return (p.venueType || 'food') === filters.venueType;
@@ -251,14 +254,41 @@ export function filterPlaces(places, filters, antiRepeatDays, customFoodTypes = 
         typeLabels.includes(q) ||
         p.reason.toLowerCase().includes(q)
       );
-    })
-    .sort((a, b) => {
-      const aNever = getLastEatenAt(a.id) ? 1 : 0;
-      const bNever = getLastEatenAt(b.id) ? 1 : 0;
-      if (filters.freshMode && aNever !== bNever) return aNever - bNever;
-      const aRate = getReturnRate(a)?.pct || 0;
-      const bRate = getReturnRate(b)?.pct || 0;
-      if (bRate !== aRate) return bRate - aRate;
-      return a.distanceKm - b.distanceKm;
     });
+
+  const distanceCache = new Map();
+  if (userLocation) {
+    for (const p of filtered) {
+      distanceCache.set(p.id, getPlaceDistanceKm(p, userLocation));
+    }
+  }
+
+  return filtered.sort((a, b) => {
+    const aNever = getLastEatenAt(a.id) ? 1 : 0;
+    const bNever = getLastEatenAt(b.id) ? 1 : 0;
+    if (filters.freshMode && aNever !== bNever) return aNever - bNever;
+
+    if (sortByNearest) {
+      const aDist = distanceCache.get(a.id);
+      const bDist = distanceCache.get(b.id);
+      const aHas = aDist !== null && aDist !== undefined;
+      const bHas = bDist !== null && bDist !== undefined;
+      if (aHas && bHas && aDist !== bDist) return aDist - bDist;
+      if (aHas !== bHas) return aHas ? -1 : 1;
+    }
+
+    const aRate = getReturnRate(a)?.pct || 0;
+    const bRate = getReturnRate(b)?.pct || 0;
+    if (bRate !== aRate) return bRate - aRate;
+
+    if (userLocation) {
+      const aDist = distanceCache.get(a.id);
+      const bDist = distanceCache.get(b.id);
+      const aHas = aDist !== null && aDist !== undefined;
+      const bHas = bDist !== null && bDist !== undefined;
+      if (aHas && bHas && aDist !== bDist) return aDist - bDist;
+      if (aHas !== bHas) return aHas ? -1 : 1;
+    }
+    return 0;
+  });
 }

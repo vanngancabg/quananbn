@@ -3,9 +3,11 @@
  * Admin có thể chỉnh sửa trực tiếp các giá trị này trong mục Quản trị
  * để thay đổi hành vi sản phẩm mà không cần sửa code.
  */
+export const ALL_AREAS_ID = 'all';
+
 export const DEFAULT_CONFIG = {
   appName: 'Ăn gì hôm nay',
-  defaultAreaId: 'bg-ward-bac-giang',
+  defaultAreaId: ALL_AREAS_ID,
   antiRepeatDaysDefault: 7,
   antiRepeatDaysVip: 14,
   wheelMaxRerolls: 2,

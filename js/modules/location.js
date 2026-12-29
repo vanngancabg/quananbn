@@ -102,8 +102,43 @@ export function parseGoogleMapsInput(raw) {
   };
 }
 
-export function buildMapsExploreUrl(wardName = 'Phường Bắc Giang, Bắc Ninh') {
+export function buildMapsExploreUrl(wardName = 'Bắc Ninh') {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(wardName)}`;
+}
+
+/**
+ * Tính khoảng cách đường chim bay (km) bằng công thức Haversine (miễn phí 100%, không cần API key).
+ */
+export function calculateDistanceKm(lat1, lng1, lat2, lng2) {
+  if (!isValidLatLng(lat1, lng1) || !isValidLatLng(lat2, lng2)) return null;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(R * c * 100) / 100;
+}
+
+export function getPlaceDistanceKm(place, userLocation) {
+  if (!userLocation || !Number.isFinite(userLocation.lat) || !Number.isFinite(userLocation.lng)) {
+    return null;
+  }
+  const lat = Number(place?.location?.lat);
+  const lng = Number(place?.location?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  return calculateDistanceKm(userLocation.lat, userLocation.lng, lat, lng);
+}
+
+export function formatDistanceLabel(km) {
+  if (!Number.isFinite(km) || km < 0) return '';
+  if (km < 1) {
+    const meters = Math.max(50, Math.round((km * 1000) / 50) * 50);
+    return `${meters} m`;
+  }
+  return `${km.toFixed(1)} km`;
 }
 
 export function getCurrentGpsPosition() {

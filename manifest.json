@@ -1,7 +1,7 @@
 {
-  "name": "Ăn gì hôm nay — Phường Bắc Giang",
+  "name": "Bacninh.food — Ăn gì hôm nay",
   "short_name": "Ăn gì hôm nay",
-  "description": "Chọn quán ngon gần bạn trong 30 giây, chống ngán & đổi gió mỗi ngày tại phường Bắc Giang.",
+  "description": "Chọn quán ngon gần bạn trong 30 giây, chống ngán & đổi gió mỗi ngày tại Bacninh.food.",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#FAF7F2",

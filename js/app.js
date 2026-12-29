@@ -1,4 +1,5 @@
 import {
+  ALL_AREAS_ID,
   AREAS,
   VENUE_TYPES,
   MEAL_SLOTS,
@@ -46,7 +47,9 @@ import {
 import { MAX_PLACE_PHOTOS, compressImageFile } from './modules/image-upload.js';
 import {
   buildMapsExploreUrl,
+  formatDistanceLabel,
   getCurrentGpsPosition,
+  getPlaceDistanceKm,
   parseGoogleMapsInput,
 } from './modules/location.js';
 import { LuckyWheel } from './modules/wheel.js';
@@ -110,7 +113,10 @@ const ui = {
   wheelRerollsUsed: 0,
   wheelResult: null,
   wheelInstance: null,
+  userLocation: null, // { lat, lng } — chỉ lưu tạm trên thiết bị, KHÔNG gửi lên server
+  nearMeLoading: false,
   draftSubmit: {
+    areaId: 'bg-ward-bac-giang',
     venueType: 'food',
     selectedFoodTypes: [],
     timeRanges: [{ openTime: '06:30', closeTime: '10:30' }],
@@ -130,6 +136,7 @@ const ui = {
     tags: [],
     onlyOpen: false,
     freshMode: true,
+    sortByNearest: false,
     customDays: null,
     search: '',
   },
@@ -153,9 +160,77 @@ function escapeHtml(str = '') {
     .replaceAll("'", '&#39;');
 }
 
+function getAllActiveStreets() {
+  const seen = new Set();
+  const out = [];
+  for (const a of AREAS) {
+    for (const st of a.streets || []) {
+      if (!seen.has(st)) {
+        seen.add(st);
+        out.push(st);
+      }
+    }
+  }
+  return out;
+}
+
 function getCurrentArea() {
   const s = getState();
-  return AREAS.find((a) => a.id === s.currentAreaId) || AREAS[0];
+  if (!s.currentAreaId || s.currentAreaId === ALL_AREAS_ID) {
+    return {
+      id: ALL_AREAS_ID,
+      province: 'Bắc Ninh',
+      ward: 'Tất cả khu vực',
+      status: 'active',
+      streets: getAllActiveStreets(),
+    };
+  }
+  return AREAS.find((a) => a.id === s.currentAreaId) || {
+    id: ALL_AREAS_ID,
+    province: 'Bắc Ninh',
+    ward: 'Tất cả khu vực',
+    status: 'active',
+    streets: getAllActiveStreets(),
+  };
+}
+
+function getAreaLabel(areaId) {
+  return AREAS.find((a) => a.id === areaId)?.ward || '';
+}
+
+function getPlaceDistanceText(place) {
+  if (!ui.userLocation) return '';
+  const km = getPlaceDistanceKm(place, ui.userLocation);
+  return formatDistanceLabel(km);
+}
+
+async function toggleNearMe() {
+  if (ui.nearMeLoading) return;
+  if (ui.filters.sortByNearest && ui.userLocation) {
+    ui.filters.sortByNearest = false;
+    showToast('Đã tắt sắp xếp gần tôi nhất.', 'info');
+    renderActiveView();
+    return;
+  }
+  if (ui.userLocation) {
+    ui.filters.sortByNearest = true;
+    showToast('Đang ưu tiên quán gần vị trí của bạn nhất!', 'success');
+    renderActiveView();
+    return;
+  }
+  ui.nearMeLoading = true;
+  renderActiveView();
+  try {
+    const pos = await getCurrentGpsPosition();
+    ui.userLocation = { lat: pos.lat, lng: pos.lng };
+    ui.filters.sortByNearest = true;
+    showToast('Đã bật tìm quán gần bạn nhất! Tọa độ chỉ giữ tạm trên máy của bạn.', 'success');
+  } catch (err) {
+    showToast(err?.message || 'Không lấy được vị trí GPS lúc này.', 'warn');
+  } finally {
+    ui.nearMeLoading = false;
+    renderActiveView();
+  }
 }
 
 function inferStreetFromAddress(address, area) {
@@ -230,10 +305,15 @@ function getFilteredForPick() {
       tags: ui.filters.tags,
       onlyOpen: ui.filters.onlyOpen,
       freshMode: ui.filters.freshMode,
+      userLocation: ui.userLocation,
+      sortByNearest: ui.filters.sortByNearest,
     },
     days,
     s.customFoodTypes
-  );
+  ).map((p) => {
+    const label = getPlaceDistanceText(p);
+    return label ? { ...p, _distanceLabel: label } : p;
+  });
 }
 
 function choosePlace(place) {
@@ -272,7 +352,7 @@ function choosePlace(place) {
         .join('')}
     </div>
     <p style="font-size:14px;color:var(--ink-secondary);margin-bottom:12px">
-      ${escapeHtml(place.address)} · <strong class="tabular">${formatPriceRange(place)}</strong> · ${place.distanceKm} km
+      ${escapeHtml(place.address)} · <strong class="tabular">${formatPriceRange(place)}</strong>${getPlaceDistanceText(place) ? ` · Cách bạn <strong class="tabular">${escapeHtml(getPlaceDistanceText(place))}</strong>` : ''}
       ${hasExactPin ? ' <span class="badge badge-fresh" style="margin-left:4px">Vị trí chính xác</span>' : ''}
     </p>
     <div class="place-reason" style="margin-bottom:14px">${escapeHtml(place.reason)}</div>
@@ -506,31 +586,43 @@ function openReportModal(place) {
 
 function openAreaModal() {
   const s = getState();
+  const isAll = !s.currentAreaId || s.currentAreaId === ALL_AREAS_ID;
   openModal(`
     <div class="modal-head">
       <div>
         <h3 class="modal-title">Chọn khu vực ăn uống</h3>
-        <p style="font-size:13px;color:var(--ink-secondary)">Khởi động tại phường Bắc Giang, sẽ mở rộng dần</p>
+        <p style="font-size:13px;color:var(--ink-secondary)">Mở rộng toàn tỉnh Bắc Ninh — bật vị trí để ưu tiên quán gần nhất</p>
       </div>
       <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
     </div>
     <div class="stack-list" style="margin-bottom:16px">
-      ${AREAS.map((a) => `
+      <div class="row-item">
+        <div class="row-main">
+          <div class="row-title">Tất cả khu vực <span class="badge badge-fresh" style="margin-left:4px">Khuyên dùng</span></div>
+          <div class="row-sub">Hiển thị toàn bộ quán trên Bacninh.food (không giới hạn ranh giới phường)</div>
+        </div>
+        <button class="btn ${isAll ? 'btn-jade' : 'btn-secondary'} btn-sm area-select-btn" data-id="${ALL_AREAS_ID}">${isAll ? 'Đang chọn' : 'Chọn'}</button>
+      </div>
+      ${AREAS.map((a) => {
+        const count = s.places.filter((p) => p.status === 'approved' && p.areaId === a.id).length;
+        const selected = s.currentAreaId === a.id;
+        return `
         <div class="row-item">
           <div class="row-main">
             <div class="row-title">${escapeHtml(a.ward)}</div>
-            <div class="row-sub">Tỉnh/TP ${escapeHtml(a.province)} · ${a.status === 'active' ? 'Đang hoạt động' : 'Sắp mở rộng'}</div>
+            <div class="row-sub">${escapeHtml(a.province)} · ${count > 0 ? `${count} quán` : a.status === 'active' ? 'Đang hoạt động' : 'Đang mở rộng'}</div>
           </div>
-          ${a.status === 'active'
-            ? `<button class="btn ${s.currentAreaId === a.id ? 'btn-jade' : 'btn-secondary'} btn-sm area-select-btn" data-id="${a.id}">${s.currentAreaId === a.id ? 'Đang chọn' : 'Chọn'}</button>`
+          ${a.status === 'active' || count > 0
+            ? `<button class="btn ${selected ? 'btn-jade' : 'btn-secondary'} btn-sm area-select-btn" data-id="${a.id}">${selected ? 'Đang chọn' : 'Chọn'}</button>`
             : `<button class="btn btn-soft btn-sm area-vote-btn" data-ward="${escapeHtml(a.ward)}">Đề xuất mở sớm</button>`}
-        </div>`).join('')}
+        </div>`;
+      }).join('')}
     </div>
     <div class="divider"></div>
     <div class="field">
       <label for="new-area-input">Khu vực của bạn chưa có tên?</label>
       <div style="display:flex;gap:8px">
-        <input class="input" id="new-area-input" maxlength="160" placeholder="VD: Phường Tân Tiến, TP Bắc Ninh...">
+        <input class="input" id="new-area-input" maxlength="160" placeholder="VD: Phường Tân Tiến, Bắc Ninh...">
         <button class="btn btn-primary btn-sm" id="btn-submit-area" type="button">Gửi</button>
       </div>
     </div>
@@ -539,6 +631,8 @@ function openAreaModal() {
   document.querySelectorAll('.area-select-btn').forEach((b) => {
     b.addEventListener('click', () => {
       updateState((st) => { st.currentAreaId = b.dataset.id; });
+      ui.filters.street = 'all';
+      ui.exploreFilters.street = 'all';
       closeModal();
       refreshChrome();
       renderActiveView();
@@ -707,6 +801,7 @@ function renderPlaceCard(place, { hero = false } = {}) {
   const mainDish = getMainDishText(place, s.customFoodTypes);
   const hoursText = formatOpenHours(place);
   const addressText = (place.address || place.street || '').trim() || 'Đang cập nhật';
+  const distText = getPlaceDistanceText(place);
 
   return `
     <article class="place-card is-clickable ${hero ? 'hero-pick' : ''}" data-open-detail="${place.id}" role="button" tabindex="0" aria-label="Xem chi tiết ${escapeHtml(place.name)}">
@@ -714,7 +809,7 @@ function renderPlaceCard(place, { hero = false } = {}) {
         <img src="${place.image}" alt="${escapeHtml(place.name)}" loading="lazy">
         <div class="place-media-top">
           <span class="media-pill ${open ? 'open' : 'closed'}">${open ? 'Đang mở' : escapeHtml(getNextOpenLabel(place))}</span>
-          <span class="media-pill ${fresh.key === 'never' ? 'fresh' : ''}">${escapeHtml(fresh.label)}</span>
+          <span class="media-pill ${fresh.key === 'never' ? 'fresh' : ''}">${distText ? `Cách ${escapeHtml(distText)}` : escapeHtml(fresh.label)}</span>
         </div>
       </div>
       <div class="place-body place-body-compact">
@@ -1131,7 +1226,7 @@ function openPlaceDetailModal(place) {
       </div>
       <div class="detail-info-row">
         <span class="detail-info-key">Địa chỉ</span>
-        <span class="detail-info-val">${escapeHtml(place.address || place.street)} <span class="tabular" style="color:var(--ink-muted)">(${place.distanceKm} km)</span> ${hasExactPin ? '<span class="badge badge-fresh">Vị trí chính xác</span>' : ''}</span>
+        <span class="detail-info-val">${escapeHtml(place.address || place.street)}${getAreaLabel(place.areaId) ? ` <span class="badge badge-neutral">${escapeHtml(getAreaLabel(place.areaId))}</span>` : ''}${getPlaceDistanceText(place) ? ` <span class="tabular" style="color:var(--jade);font-weight:700">· Cách ${escapeHtml(getPlaceDistanceText(place))}</span>` : ''} ${hasExactPin ? '<span class="badge badge-fresh">Vị trí chính xác</span>' : ''}</span>
       </div>
       <div class="detail-info-row">
         <span class="detail-info-key">Chỗ để xe</span>
@@ -1269,6 +1364,18 @@ function renderPickView() {
           </div>
         </div>
 
+        <div class="fresh-switch-card" style="background:var(--bg-surface);border-color:var(--border-strong)">
+          <div>
+            <div class="fresh-switch-title">Quán gần tôi nhất</div>
+            <div class="fresh-switch-desc">${ui.filters.sortByNearest && ui.userLocation
+              ? 'Đang xếp quán gần vị trí bạn nhất (chỉ lưu tạm trên máy)'
+              : 'Bật GPS tùy chọn để tính km thật &amp; ưu tiên quán gần'}</div>
+          </div>
+          <button class="btn ${ui.filters.sortByNearest && ui.userLocation ? 'btn-jade' : 'btn-secondary'} btn-sm" id="btn-near-me" type="button" ${ui.nearMeLoading ? 'disabled' : ''}>
+            ${ui.nearMeLoading ? 'Đang lấy...' : ui.filters.sortByNearest && ui.userLocation ? 'Đang bật' : 'Bật GPS'}
+          </button>
+        </div>
+
         <div class="fresh-switch-card">
           <div>
             <div class="fresh-switch-title">Chế độ Đổi gió (Chống ngán)</div>
@@ -1386,6 +1493,8 @@ function renderPickView() {
     ui.moreFiltersOpen = e.currentTarget.open;
   });
 
+  root.querySelector('#btn-near-me')?.addEventListener('click', toggleNearMe);
+
   root.querySelector('#toggle-fresh')?.addEventListener('click', () => {
     ui.filters.freshMode = !ui.filters.freshMode;
     ui.wheelResult = null;
@@ -1462,7 +1571,7 @@ function renderPickView() {
   if (ui.pickMode === 'list') {
     if (!results.length) {
       const totalApprovedInArea = s.places.filter(
-        (p) => p.status === 'approved' && p.areaId === s.currentAreaId
+        (p) => p.status === 'approved' && (!s.currentAreaId || s.currentAreaId === ALL_AREAS_ID || p.areaId === s.currentAreaId)
       ).length;
       if (!ui.cloudPlacesLoaded) {
         stage.innerHTML = `<div class="empty-state"><h3>Đang tải danh sách quán...</h3><p>Đang đồng bộ dữ liệu trực tiếp từ Firebase.</p></div>`;
@@ -1595,6 +1704,8 @@ function renderExploreView() {
       foodTypes: ui.exploreFilters.foodType === 'all' ? [] : [ui.exploreFilters.foodType],
       street: ui.exploreFilters.street,
       search: ui.exploreFilters.search,
+      userLocation: ui.userLocation,
+      sortByNearest: ui.filters.sortByNearest,
     },
     getAntiRepeatDays(),
     s.customFoodTypes
@@ -1603,10 +1714,15 @@ function renderExploreView() {
   root.innerHTML = `
     <div class="section-header">
       <div>
-        <h1 class="section-title">Khám phá quán tại ${escapeHtml(area.ward)}</h1>
-        <p class="section-sub">Hiện có <strong class="tabular">${list.length}</strong> quán đã duyệt trong bộ lọc này</p>
+        <h1 class="section-title">Khám phá quán · ${escapeHtml(area.ward)}</h1>
+        <p class="section-sub">Hiện có <strong class="tabular">${list.length}</strong> quán đã duyệt trong bộ lọc này${ui.filters.sortByNearest && ui.userLocation ? ' · ưu tiên gần bạn nhất' : ''}</p>
       </div>
-      <button class="btn btn-secondary btn-sm" id="btn-explore-area" type="button">Đề xuất khu vực mới</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn ${ui.filters.sortByNearest && ui.userLocation ? 'btn-jade' : 'btn-secondary'} btn-sm" id="btn-explore-near-me" type="button" ${ui.nearMeLoading ? 'disabled' : ''}>
+          ${ui.nearMeLoading ? 'Đang lấy GPS...' : ui.filters.sortByNearest && ui.userLocation ? 'Đang xếp gần nhất' : 'Gần tôi nhất'}
+        </button>
+        <button class="btn btn-secondary btn-sm" id="btn-explore-area" type="button">Đổi khu vực</button>
+      </div>
     </div>
 
     <div class="search-bar-row">
@@ -1633,12 +1749,13 @@ function renderExploreView() {
       ? `<div class="places-grid">${list.map((p) => renderPlaceCard(p)).join('')}</div>`
       : !ui.cloudPlacesLoaded
         ? `<div class="empty-state"><h3>Đang tải danh sách quán...</h3><p>Đang đồng bộ dữ liệu trực tiếp từ Firebase.</p></div>`
-        : s.places.filter((p) => p.status === 'approved' && p.areaId === s.currentAreaId).length === 0
+        : s.places.filter((p) => p.status === 'approved' && (!s.currentAreaId || s.currentAreaId === ALL_AREAS_ID || p.areaId === s.currentAreaId)).length === 0
           ? `<div class="empty-state"><h3>Chưa có quán nào tại ${escapeHtml(area.ward)}</h3><p>Hãy là người đầu tiên đóng góp quán ngon thật kèm ảnh &amp; ghim Maps cho cộng đồng!</p><button class="btn btn-primary" id="explore-to-submit" type="button">Đóng góp quán đầu tiên</button></div>`
           : `<div class="empty-state"><h3>Không tìm thấy quán phù hợp</h3><p>Thử đổi từ khóa hoặc đóng góp quán mới bạn biết cho cộng đồng!</p><button class="btn btn-primary btn-sm" id="explore-to-submit" type="button">Đóng góp quán mới</button></div>`}
   `;
 
   bindPlaceActions(root);
+  root.querySelector('#btn-explore-near-me')?.addEventListener('click', toggleNearMe);
   root.querySelector('#btn-explore-area')?.addEventListener('click', openAreaModal);
   root.querySelector('#explore-to-submit')?.addEventListener('click', () => switchView('submit'));
 
@@ -1856,9 +1973,17 @@ function renderSubmitView() {
           </div>
         </div>
 
-        <div class="field">
-          <label for="sub-address">Địa chỉ quán *</label>
-          <input class="input" id="sub-address" required placeholder="VD: Số 125 Hùng Vương, phường Bắc Giang">
+        <div class="form-grid cols-2">
+          <div class="field">
+            <label for="sub-area">Khu vực / Phường *</label>
+            <select class="select" id="sub-area" required>
+              ${AREAS.map((a) => `<option value="${a.id}" ${(ui.draftSubmit.areaId || (s.currentAreaId !== ALL_AREAS_ID ? s.currentAreaId : AREAS[0].id)) === a.id ? 'selected' : ''}>${escapeHtml(a.ward)}${a.status !== 'active' ? ' (mở rộng)' : ''}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="sub-address">Địa chỉ quán *</label>
+            <input class="input" id="sub-address" required placeholder="VD: Số 125 đường Hùng Vương, tên phường/xã">
+          </div>
         </div>
 
         <div class="form-grid cols-2">
@@ -1966,7 +2091,7 @@ function renderSubmitView() {
             <label for="sub-maps-input" style="margin:0">Vị trí quán trên Google Maps (bắt buộc) *</label>
             <div class="location-actions">
               <button class="btn btn-jade btn-sm" id="sub-gps-btn" type="button">Lấy vị trí hiện tại (GPS)</button>
-              <a class="btn btn-secondary btn-sm" href="${buildMapsExploreUrl(area.ward + ', ' + area.province)}" target="_blank" rel="noopener noreferrer">Mở Google Maps lấy link</a>
+              <a class="btn btn-secondary btn-sm" href="${buildMapsExploreUrl(area.id === ALL_AREAS_ID ? area.province : `${area.ward}, ${area.province}`)}" target="_blank" rel="noopener noreferrer">Mở Google Maps lấy link</a>
             </div>
             <input class="input" id="sub-maps-input" placeholder="Dán link Google Maps (maps.app.goo.gl/...) hoặc tọa độ 21.2731, 106.1946" value="${escapeHtml(ui.draftSubmit.locationInput)}">
             <div id="sub-location-status"></div>
@@ -1989,6 +2114,9 @@ function renderSubmitView() {
   root.querySelector('#sub-go-login')?.addEventListener('click', () => {
     ui.authError = '';
     switchView('account');
+  });
+  root.querySelector('#sub-area')?.addEventListener('change', (e) => {
+    ui.draftSubmit.areaId = e.target.value;
   });
 
   const uploadBox = root.querySelector('#sub-upload-box');
@@ -2285,7 +2413,10 @@ function renderSubmitView() {
       root.querySelector('#sub-phone').focus();
       return;
     }
-    const street = inferStreetFromAddress(address, area);
+    const selectedAreaId = root.querySelector('#sub-area')?.value || AREAS[0].id;
+    const selectedAreaObj = AREAS.find((a) => a.id === selectedAreaId) || AREAS[0];
+    ui.draftSubmit.areaId = selectedAreaId;
+    const street = inferStreetFromAddress(address, selectedAreaObj);
     const parkingId = root.querySelector('#sub-parking').value;
     const parkingObj = PARKING_OPTIONS.find((pk) => pk.id === parkingId) || PARKING_OPTIONS[0];
     const parking = parkingObj.label;
@@ -2312,7 +2443,7 @@ function renderSubmitView() {
       await createCloudPlace(
         {
           name,
-          areaId: getState().currentAreaId,
+          areaId: selectedAreaId,
           street,
           address,
           phone: phoneRaw,
@@ -2323,7 +2454,7 @@ function renderSubmitView() {
           priceMin,
           priceMax,
           priceTier,
-          distanceKm: 1.0,
+          distanceKm: 0,
           openHour,
           closeHour,
           timeRanges,
@@ -2359,6 +2490,7 @@ function renderSubmitView() {
 
     // Xóa nháp sau khi gửi thành công
     ui.draftSubmit = {
+      areaId: selectedAreaId,
       venueType: 'food',
       selectedFoodTypes: [],
       timeRanges: [{ openTime: '06:30', closeTime: '10:30' }],
