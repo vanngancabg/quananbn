@@ -156,11 +156,20 @@ export const FOOD_TYPES = [
   { id: 'che-ngot', label: 'Chè / Tào phớ / Sữa chua', venueType: 'drink' },
 ];
 
+export function humanizeFoodTypeId(id) {
+  const s = String(id || '').trim();
+  const match = /^custom-([a-z0-9-]+)-[a-z0-9]{4}$/i.exec(s);
+  if (!match) return s;
+  const words = match[1].replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!words) return 'Món khác';
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 export function getFoodTypeLabel(id, customFoodTypes = []) {
   return (
     FOOD_TYPES.find((f) => f.id === id)?.label ||
     customFoodTypes.find((f) => f.id === id)?.label ||
-    id
+    humanizeFoodTypeId(id)
   );
 }
 

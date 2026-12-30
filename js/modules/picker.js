@@ -1,6 +1,6 @@
-import { getFoodTypeLabel, normalizeDeliveryMode } from '../config.js?v=20261229c';
-import { hasEatenRecently, getLastEatenAt } from '../services/store.js?v=20261229c';
-import { getPlaceDistanceKm } from './location.js?v=20261229c';
+import { getFoodTypeLabel, normalizeDeliveryMode } from '../config.js?v=20261230a';
+import { hasEatenRecently, getLastEatenAt } from '../services/store.js?v=20261230a';
+import { getPlaceDistanceKm } from './location.js?v=20261230a';
 
 export const MAX_OPEN_HOURS_RANGES = 6;
 

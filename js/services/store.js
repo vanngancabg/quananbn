@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, FOOD_TYPES } from '../config.js?v=20261229c';
+import { DEFAULT_CONFIG, FOOD_TYPES, humanizeFoodTypeId } from '../config.js?v=20261230a';
 
 const STORAGE_KEY = 'angihomnay_state_v1';
 const SCHEMA_VERSION = 7;
@@ -170,38 +170,148 @@ export function getCurrentAccount() {
   };
 }
 
+const BUILTIN_FOOD_TYPE_IDS = new Set(FOOD_TYPES.map((f) => f.id));
+const MAX_CUSTOM_FOOD_TYPES = 60;
+
+function hasDiacritics(str) {
+  return /[^\u0000-\u007f]/.test(String(str || ''));
+}
+
+function normalizeFoodTypeCompare(str) {
+  return String(str || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+}
+
+export function sanitizeCustomFoodTypes(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seenIds = new Set();
+  const seenKeys = new Set();
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object' || raw.isInferred) continue;
+    const id = String(raw.id || '').trim().slice(0, 80);
+    const label = String(raw.label || '').trim().slice(0, 60);
+    const venueType = raw.venueType === 'drink' ? 'drink' : 'food';
+    if (!id || !label || BUILTIN_FOOD_TYPE_IDS.has(id)) continue;
+    const key = `${venueType}:${label.toLowerCase()}`;
+    if (seenIds.has(id) || seenKeys.has(key)) continue;
+    seenIds.add(id);
+    seenKeys.add(key);
+    out.push({ id, label, venueType, isCustom: true });
+    if (out.length >= MAX_CUSTOM_FOOD_TYPES) break;
+  }
+  return out;
+}
+
+export function mergeCustomFoodTypes(baseList = [], incomingList = [], { preferIncoming = true } = {}) {
+  const byId = new Map();
+  const upsert = (raw, isIncoming) => {
+    if (!raw || typeof raw !== 'object' || raw.isInferred) return;
+    const id = String(raw.id || '').trim().slice(0, 80);
+    const label = String(raw.label || '').trim().slice(0, 60);
+    const venueType = raw.venueType === 'drink' ? 'drink' : 'food';
+    if (!id || !label || BUILTIN_FOOD_TYPE_IDS.has(id)) return;
+    const candidate = { id, label, venueType, isCustom: true };
+    const existing = byId.get(id);
+    if (!existing) {
+      byId.set(id, candidate);
+      return;
+    }
+    const existingAccented = hasDiacritics(existing.label);
+    const candidateAccented = hasDiacritics(candidate.label);
+    if (candidateAccented && !existingAccented) {
+      byId.set(id, candidate);
+    } else if (existingAccented && !candidateAccented) {
+      // Giữ nhãn tiếng Việt có dấu
+    } else if (isIncoming && preferIncoming) {
+      byId.set(id, candidate);
+    }
+  };
+  (Array.isArray(baseList) ? baseList : []).forEach((item) => upsert(item, false));
+  (Array.isArray(incomingList) ? incomingList : []).forEach((item) => upsert(item, true));
+
+  const out = [];
+  const seenKeys = new Set();
+  for (const item of byId.values()) {
+    const key = `${item.venueType}:${item.label.toLowerCase()}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    out.push(item);
+    if (out.length >= MAX_CUSTOM_FOOD_TYPES) break;
+  }
+  return out;
+}
+
+export function hasUnsyncedCustomFoodTypes(localList = [], remoteList = []) {
+  const cleanLocal = sanitizeCustomFoodTypes(localList);
+  if (!cleanLocal.length) return false;
+  const remoteMap = new Map(sanitizeCustomFoodTypes(remoteList).map((it) => [it.id, it]));
+  return cleanLocal.some((item) => {
+    const remote = remoteMap.get(item.id);
+    if (!remote) return true;
+    return hasDiacritics(item.label) && !hasDiacritics(remote.label);
+  });
+}
+
 export function getAllFoodTypes(venueType = 'all') {
-  const custom = Array.isArray(state.customFoodTypes) ? state.customFoodTypes : [];
+  const custom = sanitizeCustomFoodTypes(state.customFoodTypes);
   const merged = [...FOOD_TYPES, ...custom];
+  const seenIds = new Set(merged.map((ft) => ft.id));
+  const places = Array.isArray(state.places) ? state.places : [];
+  for (const p of places) {
+    if (!p || p.status !== 'approved' || !Array.isArray(p.foodTypes)) continue;
+    const pVenue = p.venueType === 'drink' ? 'drink' : 'food';
+    for (const rawId of p.foodTypes) {
+      const id = String(rawId || '').trim();
+      if (!id || seenIds.has(id)) continue;
+      seenIds.add(id);
+      merged.push({
+        id,
+        label: humanizeFoodTypeId(id),
+        venueType: pVenue,
+        isCustom: true,
+        isInferred: true,
+      });
+    }
+  }
   if (venueType === 'all') return merged;
   return merged.filter((ft) => ft.venueType === venueType);
 }
 
 export function addCustomFoodType(label, venueType = 'food') {
-  const clean = String(label || '').trim();
+  const clean = String(label || '').trim().slice(0, 60);
   if (!clean) return null;
-  const slugBase = clean
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
+  const safeVenue = venueType === 'drink' ? 'drink' : 'food';
+  const slugBase = normalizeFoodTypeCompare(clean)
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '') || 'loai-khac';
-  const existing = getAllFoodTypes('all').find(
-    (ft) =>
-      ft.venueType === venueType &&
-      ft.label.toLowerCase() === clean.toLowerCase()
+  const normClean = normalizeFoodTypeCompare(clean);
+  const all = getAllFoodTypes('all');
+  const existingExact = all.find(
+    (ft) => ft.venueType === safeVenue && ft.label.toLowerCase() === clean.toLowerCase()
   );
-  if (existing) return existing;
+  if (existingExact && !existingExact.isInferred) return existingExact;
+
+  const existingInferred = all.find(
+    (ft) =>
+      ft.isInferred &&
+      ft.venueType === safeVenue &&
+      normalizeFoodTypeCompare(ft.label) === normClean
+  );
   const item = {
-    id: `custom-${slugBase}-${Date.now().toString(36).slice(-4)}`,
+    id: existingInferred
+      ? existingInferred.id
+      : `custom-${slugBase}-${Date.now().toString(36).slice(-4)}`,
     label: clean,
-    venueType,
+    venueType: safeVenue,
     isCustom: true,
   };
   updateState((s) => {
-    if (!Array.isArray(s.customFoodTypes)) s.customFoodTypes = [];
-    s.customFoodTypes.push(item);
+    s.customFoodTypes = mergeCustomFoodTypes(s.customFoodTypes, [item], { preferIncoming: true });
   });
   return item;
 }

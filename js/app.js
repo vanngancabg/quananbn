@@ -16,7 +16,7 @@ import {
   getVenueTypeLabel,
   normalizeDeliveryMode,
   getDeliveryModeMeta,
-} from './config.js?v=20261229c';
+} from './config.js?v=20261230a';
 import {
   getState,
   updateState,
@@ -28,11 +28,14 @@ import {
   exportBackupJson,
   getAllFoodTypes,
   addCustomFoodType,
+  sanitizeCustomFoodTypes,
+  mergeCustomFoodTypes,
+  hasUnsyncedCustomFoodTypes,
   getCurrentAccount,
   saveActiveUserPersonalData,
   loadUserPersonalData,
-} from './services/store.js?v=20261229c';
-import { clearLocalSession } from './modules/auth.js?v=20261229c';
+} from './services/store.js?v=20261230a';
+import { clearLocalSession } from './modules/auth.js?v=20261230a';
 import {
   ALL_OPEN_DAYS,
   MAX_OPEN_HOURS_RANGES,
@@ -53,18 +56,18 @@ import {
   isPlaceOpenNow,
   parseTimeToHour,
   inferMealSlotsFromRanges,
-} from './modules/picker.js?v=20261229c';
-import { MAX_PLACE_PHOTOS, compressImageFile } from './modules/image-upload.js?v=20261229c';
+} from './modules/picker.js?v=20261230a';
+import { MAX_PLACE_PHOTOS, compressImageFile } from './modules/image-upload.js?v=20261230a';
 import {
   buildMapsExploreUrl,
   formatDistanceLabel,
   getCurrentGpsPosition,
   getPlaceDistanceKm,
   parseGoogleMapsInput,
-} from './modules/location.js?v=20261229c';
-import { LuckyWheel } from './modules/wheel.js?v=20261229c';
-import { renderSwipeDeck } from './modules/swipe.js?v=20261229c';
-import { renderCoupleMatch } from './modules/couple.js?v=20261229c';
+} from './modules/location.js?v=20261230a';
+import { LuckyWheel } from './modules/wheel.js?v=20261230a';
+import { renderSwipeDeck } from './modules/swipe.js?v=20261230a';
+import { renderCoupleMatch } from './modules/couple.js?v=20261230a';
 import {
   isFirebaseSignedIn,
   isFirebaseAdminUser,
@@ -100,7 +103,8 @@ import {
   deleteCloudFeedback,
   subscribeAppConfig,
   saveCloudAppConfig,
-} from './services/firebase.js?v=20261229c';
+  saveCloudCustomFoodTypes,
+} from './services/firebase.js?v=20261230a';
 
 const GOOGLE_ICON_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.6 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.2.8 3.9 1.5l2.6-2.5C16.8 3.4 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.8 9.1-9.2 0-.6-.1-1.1-.2-1.6H12z"/><path fill="#4285F4" d="M21.1 12.3c0-.6-.1-1.1-.2-1.6H12v3.9h5.5c-.2 1-1 2.4-2.4 3.2l3.1 2.4c1.8-1.7 2.9-4.2 2.9-7.9z"/><path fill="#FBBC05" d="M6 12c0-.7.1-1.4.4-2.1L3.3 7.5C2.8 8.8 2.5 10.4 2.5 12s.3 3.2.8 4.5l3.1-2.4c-.3-.7-.4-1.4-.4-2.1z"/><path fill="#34A853" d="M12 21.5c2.6 0 4.8-.9 6.4-2.4l-3.1-2.4c-.9.6-2 1-3.3 1-2.5 0-4.7-1.7-5.5-4L3.3 16c1.6 3.2 4.9 5.5 8.7 5.5z"/></svg>`;
 
@@ -116,8 +120,13 @@ const ui = {
   cloudAreaRequests: [],
   cloudFeedbacks: [],
   cloudPlacesLoaded: false,
+  cloudConfigLoaded: false,
+  cloudConfigExists: false,
+  lastRemoteCustomFoodTypes: [],
+  lastCustomTypesSyncSig: '',
   cloudStatus: 'connecting', // connecting | live | offline
   openDetailPlaceId: null,
+  foodTypeModalOpen: false,
   adminTab: 'pending', // pending | feedbacks | users | config
   moreFiltersOpen: false,
   wheelRerollsUsed: 0,
@@ -279,6 +288,7 @@ function openModal(html) {
 
 function closeModal() {
   ui.openDetailPlaceId = null;
+  ui.foodTypeModalOpen = false;
   const backdrop = document.getElementById('modal-backdrop');
   backdrop.classList.remove('open');
   backdrop.setAttribute('aria-hidden', 'true');
@@ -1348,6 +1358,163 @@ function bindPlaceActions(root) {
 }
 
 /* ==================== VIEW 1: PICK ==================== */
+function normalizeSearchText(str = '') {
+  return String(str || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+}
+
+function getSelectedFoodTypeSummary(selectedIds, venueFoodTypes, customFoodTypes) {
+  const validIds = selectedIds.filter((id) =>
+    venueFoodTypes.some((ft) => ft.id === id)
+  );
+  if (!validIds.length) return 'Tất cả';
+  const labels = validIds.map((id) => getFoodTypeLabel(id, customFoodTypes));
+  if (labels.length === 1) return labels[0];
+  if (labels.length === 2) return `${labels[0]}, ${labels[1]}`;
+  return `${labels[0]}, ${labels[1]} (+${labels.length - 2})`;
+}
+
+function getFoodTypePlaceCounts(venueType, areaId) {
+  const s = getState();
+  const counts = new Map();
+  for (const p of s.places || []) {
+    if (!p || p.status !== 'approved') continue;
+    if (areaId && areaId !== ALL_AREAS_ID && p.areaId !== areaId) continue;
+    if ((p.venueType || 'food') !== venueType) continue;
+    for (const ft of p.foodTypes || []) {
+      counts.set(ft, (counts.get(ft) || 0) + 1);
+    }
+  }
+  return counts;
+}
+
+function openFoodTypePickerModal() {
+  const s = getState();
+  const isDrink = ui.filters.venueType === 'drink';
+  const venueFoodTypes = getAllFoodTypes(ui.filters.venueType);
+  const validIdSet = new Set(venueFoodTypes.map((ft) => ft.id));
+  const draftSelected = new Set(ui.filters.foodTypes.filter((id) => validIdSet.has(id)));
+  const counts = getFoodTypePlaceCounts(ui.filters.venueType, s.currentAreaId);
+  let query = '';
+
+  const renderGridHtml = () => {
+    const normQ = normalizeSearchText(query);
+    const filtered = normQ
+      ? venueFoodTypes.filter((ft) => normalizeSearchText(ft.label).includes(normQ))
+      : venueFoodTypes;
+    if (!filtered.length) {
+      return `<div class="ft-modal-empty">Không tìm thấy loại ${isDrink ? 'đồ uống' : 'món'} nào khớp "<strong>${escapeHtml(query.trim())}</strong>".</div>`;
+    }
+    return filtered
+      .map((ft) => {
+        const active = draftSelected.has(ft.id);
+        const count = counts.get(ft.id) || 0;
+        return `
+          <button type="button" class="ft-modal-chip ${active ? 'active' : ''} ${count === 0 ? 'is-empty' : ''}" data-modal-ft="${escapeHtml(ft.id)}" aria-pressed="${active ? 'true' : 'false'}">
+            <span>${active ? '✓ ' : ''}${escapeHtml(ft.label)}</span>
+            ${count > 0 ? `<span class="ft-chip-count tabular">${count}</span>` : ''}
+          </button>`;
+      })
+      .join('');
+  };
+
+  ui.foodTypeModalOpen = true;
+  openModal(`
+    <div class="modal-head">
+      <div>
+        <h3 class="modal-title">${isDrink ? 'Chọn loại đồ uống' : 'Chọn loại món ăn'}</h3>
+        <p style="font-size:13px;color:var(--ink-secondary)">Có thể chọn 1 hoặc nhiều loại · nhấn <strong>Xong</strong> để áp dụng</p>
+      </div>
+      <button class="modal-close" type="button" data-close-modal aria-label="Đóng">✕</button>
+    </div>
+    <div class="ft-modal-body">
+      <input class="input" id="ft-modal-search" type="search" placeholder="${isDrink ? 'Tìm nhanh: cà phê, trà sữa...' : 'Tìm nhanh: thịt bò, lẩu, bánh cuốn...'}" autocomplete="off">
+      <div class="ft-modal-meta">
+        <span id="ft-modal-count-label" class="tabular">${venueFoodTypes.length} loại có sẵn</span>
+        <span id="ft-modal-selected-label" class="tabular">${draftSelected.size ? `${draftSelected.size} đã chọn` : 'Đang lọc: Tất cả'}</span>
+      </div>
+      <div class="ft-modal-grid" id="ft-modal-grid">${renderGridHtml()}</div>
+      <div class="ft-modal-actions">
+        <button class="btn btn-secondary" id="ft-modal-clear" type="button">Tất cả (bỏ lọc)</button>
+        <button class="btn btn-primary" id="ft-modal-apply" type="button">${draftSelected.size ? `Xong (${draftSelected.size})` : 'Xong'}</button>
+      </div>
+    </div>
+  `);
+
+  const gridEl = document.getElementById('ft-modal-grid');
+  const countLabelEl = document.getElementById('ft-modal-count-label');
+  const selectedLabelEl = document.getElementById('ft-modal-selected-label');
+  const applyBtn = document.getElementById('ft-modal-apply');
+  const clearBtn = document.getElementById('ft-modal-clear');
+  const searchEl = document.getElementById('ft-modal-search');
+
+  const syncModalMeta = () => {
+    const normQ = normalizeSearchText(query);
+    const shownCount = normQ
+      ? venueFoodTypes.filter((ft) => normalizeSearchText(ft.label).includes(normQ)).length
+      : venueFoodTypes.length;
+    if (countLabelEl) {
+      countLabelEl.textContent = normQ
+        ? `Hiện ${shownCount} / ${venueFoodTypes.length} loại`
+        : `${venueFoodTypes.length} loại có sẵn`;
+    }
+    if (selectedLabelEl) {
+      selectedLabelEl.textContent = draftSelected.size
+        ? `${draftSelected.size} đã chọn`
+        : 'Đang lọc: Tất cả';
+    }
+    if (applyBtn) {
+      applyBtn.textContent = draftSelected.size ? `Xong (${draftSelected.size})` : 'Xong';
+    }
+  };
+
+  const bindChips = () => {
+    gridEl?.querySelectorAll('[data-modal-ft]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.modalFt;
+        if (draftSelected.has(id)) draftSelected.delete(id);
+        else draftSelected.add(id);
+        const active = draftSelected.has(id);
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        const label = getFoodTypeLabel(id, s.customFoodTypes);
+        const count = counts.get(id) || 0;
+        btn.innerHTML = `<span>${active ? '✓ ' : ''}${escapeHtml(label)}</span>${count > 0 ? `<span class="ft-chip-count tabular">${count}</span>` : ''}`;
+        syncModalMeta();
+      });
+    });
+  };
+
+  bindChips();
+
+  searchEl?.addEventListener('input', (e) => {
+    query = e.target.value;
+    if (gridEl) {
+      gridEl.innerHTML = renderGridHtml();
+      bindChips();
+    }
+    syncModalMeta();
+  });
+
+  clearBtn?.addEventListener('click', () => {
+    ui.filters.foodTypes = [];
+    ui.wheelResult = null;
+    closeModal();
+    renderPickView();
+  });
+
+  applyBtn?.addEventListener('click', () => {
+    ui.filters.foodTypes = [...draftSelected];
+    ui.wheelResult = null;
+    closeModal();
+    renderPickView();
+  });
+}
+
 function renderPickView() {
   const root = document.getElementById('view-pick');
   const s = getState();
@@ -1357,6 +1524,10 @@ function renderPickView() {
   const results = getFilteredForPick();
   const activeSlotObj = MEAL_SLOTS.find((m) => m.id === ui.filters.slot) || MEAL_SLOTS[0];
   const venueFoodTypes = getAllFoodTypes(ui.filters.venueType);
+  const validSelectedCount = ui.filters.foodTypes.filter((id) =>
+    venueFoodTypes.some((ft) => ft.id === id)
+  ).length;
+  const foodTypeSummary = getSelectedFoodTypeSummary(ui.filters.foodTypes, venueFoodTypes, s.customFoodTypes);
   const isDrink = ui.filters.venueType === 'drink';
   const extraCount =
     (ui.filters.onlyOpen ? 1 : 0) +
@@ -1393,20 +1564,13 @@ function renderPickView() {
 
     <div class="picker-layout">
       <aside class="surface-card filter-panel" aria-label="Chọn loại món và bộ lọc">
-        <div>
-          <div class="filter-group-label">
-            <span>${isDrink ? 'Bạn muốn uống loại gì?' : 'Bạn muốn ăn loại món gì?'}</span>
-            ${ui.filters.foodTypes.length ? `<span class="tabular">${ui.filters.foodTypes.length} đã chọn</span>` : ''}
-          </div>
-          <div class="chip-row">
-            <button class="chip foodtype-chip ${ui.filters.foodTypes.length === 0 ? 'active' : ''}" id="chip-food-all" type="button">Tất cả</button>
-            ${venueFoodTypes
-              .map((ft) => {
-                const active = ui.filters.foodTypes.includes(ft.id);
-                return `<button class="chip foodtype-chip ${active ? 'active' : ''}" data-foodtype="${ft.id}" type="button">${escapeHtml(ft.label)}</button>`;
-              })
-              .join('')}
-          </div>
+        <div class="foodtype-picker-row">
+          <button class="foodtype-trigger-btn ${validSelectedCount ? 'has-selection' : ''}" id="btn-open-foodtype-picker" type="button" aria-haspopup="dialog" title="${escapeHtml(foodTypeSummary)}">
+            <span class="ft-trigger-label">${isDrink ? 'Loại đồ uống' : 'Loại món'}:</span>
+            <span class="ft-trigger-value">${escapeHtml(foodTypeSummary)}</span>
+            ${validSelectedCount ? `<span class="badge badge-food ft-trigger-count tabular">${validSelectedCount}</span>` : ''}
+            <svg class="ft-trigger-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
         </div>
 
         <div>
@@ -1529,21 +1693,8 @@ function renderPickView() {
     });
   });
 
-  root.querySelector('#chip-food-all')?.addEventListener('click', () => {
-    ui.filters.foodTypes = [];
-    ui.wheelResult = null;
-    renderPickView();
-  });
-
-  root.querySelectorAll('[data-foodtype]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.foodtype;
-      const idx = ui.filters.foodTypes.indexOf(id);
-      if (idx >= 0) ui.filters.foodTypes.splice(idx, 1);
-      else ui.filters.foodTypes.push(id);
-      ui.wheelResult = null;
-      renderPickView();
-    });
+  root.querySelector('#btn-open-foodtype-picker')?.addEventListener('click', () => {
+    openFoodTypePickerModal();
   });
 
   root.querySelector('#more-filters-box')?.addEventListener('toggle', (e) => {
@@ -2487,19 +2638,38 @@ function renderSubmitView() {
     });
   });
 
-  function handleAddCustomFoodType() {
+  async function handleAddCustomFoodType() {
     const val = customInputEl.value.trim();
     if (!val) {
       showToast('Hãy gõ tên loại món / đồ uống muốn thêm!', 'warn');
       return;
     }
     const created = addCustomFoodType(val, ui.draftSubmit.venueType);
-    if (created && !ui.draftSubmit.selectedFoodTypes.includes(created.id)) {
+    if (!created) return;
+    if (!ui.draftSubmit.selectedFoodTypes.includes(created.id)) {
       ui.draftSubmit.selectedFoodTypes.push(created.id);
     }
     customInputEl.value = '';
     syncVenueDependentUI();
-    showToast(`Đã thêm "${created.label}" và chọn sẵn cho quán!`, 'success');
+    const user = getFirebaseUser();
+    if (user && isFirebaseAdminUser(user)) {
+      try {
+        const cleanList = sanitizeCustomFoodTypes(getState().customFoodTypes);
+        const initFree = !ui.cloudConfigExists
+          ? Boolean(getState().config?.featureFlags?.freeLaunchMode)
+          : undefined;
+        const saved = await saveCloudCustomFoodTypes(cleanList, { initFreeLaunchMode: initFree });
+        ui.cloudConfigExists = true;
+        ui.lastRemoteCustomFoodTypes = saved;
+        ui.lastCustomTypesSyncSig = JSON.stringify(saved.map((x) => `${x.id}:${x.label}`));
+        showToast(`Đã thêm & đồng bộ "${created.label}" cho mọi thiết bị!`, 'success');
+      } catch (err) {
+        console.warn('Sync customFoodTypes failed:', err);
+        showToast(`Đã thêm "${created.label}" trên máy này, chưa đồng bộ được lên Firebase.`, 'warn');
+      }
+    } else {
+      showToast(`Đã thêm "${created.label}" và chọn sẵn cho quán!`, 'success');
+    }
   }
 
   addCustomBtn?.addEventListener('click', handleAddCustomFoodType);
@@ -3571,6 +3741,7 @@ function renderAccountView() {
         btn.disabled = true;
         btn.textContent = 'Đang lưu...';
         try {
+          const cleanTypes = sanitizeCustomFoodTypes(s.customFoodTypes);
           await saveCloudAppConfig({
             freeLaunchMode,
             antiRepeatDaysDefault: days,
@@ -3579,8 +3750,11 @@ function renderAccountView() {
             coupleMatch,
             ownerPortal,
             contactZaloUrl,
-            customFoodTypes: s.customFoodTypes || [],
+            customFoodTypes: cleanTypes,
           });
+          ui.cloudConfigExists = true;
+          ui.lastRemoteCustomFoodTypes = cleanTypes;
+          ui.lastCustomTypesSyncSig = JSON.stringify(cleanTypes.map((x) => `${x.id}:${x.label}`));
           showToast('Đã lưu cấu hình lên Firebase cho mọi người dùng!', 'success');
         } catch (err) {
           showToast(err.message || 'Không lưu được cấu hình.', 'warn');
@@ -3862,13 +4036,44 @@ function clearScopedSubs() {
   unsubScoped = [];
 }
 
+function shouldSkipLiveRerender() {
+  if (ui.view === 'submit' || ui.foodTypeModalOpen) return true;
+  const activeId = document.activeElement?.id || '';
+  if (activeId === 'explore-search' || activeId === 'ft-modal-search') return true;
+  return false;
+}
+
+async function maybeAutoSyncCustomFoodTypes() {
+  if (!ui.cloudConfigLoaded) return;
+  const user = getFirebaseUser();
+  if (!user || !isFirebaseAdminUser(user)) return;
+  const localTypes = sanitizeCustomFoodTypes(getState().customFoodTypes);
+  const remoteTypes = sanitizeCustomFoodTypes(ui.lastRemoteCustomFoodTypes);
+  if (!hasUnsyncedCustomFoodTypes(localTypes, remoteTypes)) return;
+  const merged = mergeCustomFoodTypes(remoteTypes, localTypes, { preferIncoming: true });
+  const sig = JSON.stringify(merged.map((x) => `${x.id}:${x.label}`));
+  if (sig === ui.lastCustomTypesSyncSig) return;
+  ui.lastCustomTypesSyncSig = sig;
+  try {
+    const initFree = !ui.cloudConfigExists
+      ? Boolean(getState().config?.featureFlags?.freeLaunchMode)
+      : undefined;
+    const saved = await saveCloudCustomFoodTypes(merged, { initFreeLaunchMode: initFree });
+    ui.cloudConfigExists = true;
+    ui.lastRemoteCustomFoodTypes = saved;
+    console.info(`Đã đồng bộ ${saved.length} loại món tùy chỉnh lên Firebase.`);
+  } catch (err) {
+    console.warn('Auto-sync customFoodTypes failed:', err);
+  }
+}
+
 function applyCloudPlaces(list) {
   updateState((st) => {
     st.places = list;
   });
   ui.cloudPlacesLoaded = true;
   refreshChrome();
-  if (ui.view === 'pick' || ui.view === 'explore' || ui.view === 'account') {
+  if (!shouldSkipLiveRerender() && (ui.view === 'pick' || ui.view === 'explore' || ui.view === 'account')) {
     renderActiveView();
   }
 }
@@ -3897,24 +4102,37 @@ function init() {
 
   // Cấu hình chung toàn hệ thống từ Firestore
   try {
-    subscribeAppConfig((cfg) => {
-      updateState((st) => {
-        if (typeof cfg.freeLaunchMode === 'boolean') st.config.featureFlags.freeLaunchMode = cfg.freeLaunchMode;
-        if (typeof cfg.swipeMode === 'boolean') st.config.featureFlags.swipeMode = cfg.swipeMode;
-        if (typeof cfg.coupleMatch === 'boolean') st.config.featureFlags.coupleMatch = cfg.coupleMatch;
-        if (typeof cfg.ownerPortal === 'boolean') st.config.featureFlags.ownerPortal = cfg.ownerPortal;
-        if (Number.isFinite(cfg.antiRepeatDaysDefault)) st.config.antiRepeatDaysDefault = cfg.antiRepeatDaysDefault;
-        if (Number.isFinite(cfg.vipMonthlyPrice)) {
-          st.config.vipPlans[0].price = cfg.vipMonthlyPrice;
-          st.config.ownerPlans[0].price = cfg.vipMonthlyPrice;
-        }
-        if (Array.isArray(cfg.customFoodTypes)) st.customFoodTypes = cfg.customFoodTypes;
-        if (typeof cfg.contactZaloUrl === 'string') {
-          st.config.contact = { ...(st.config.contact || {}), zaloUrl: cfg.contactZaloUrl };
-        }
-      });
-      refreshChrome();
-      renderActiveView();
+    subscribeAppConfig((cfg, meta) => {
+      ui.cloudConfigLoaded = true;
+      ui.cloudConfigExists = Boolean(meta?.exists && cfg);
+      if (cfg) {
+        const remoteTypes = Array.isArray(cfg.customFoodTypes)
+          ? sanitizeCustomFoodTypes(cfg.customFoodTypes)
+          : [];
+        ui.lastRemoteCustomFoodTypes = remoteTypes;
+        updateState((st) => {
+          if (typeof cfg.freeLaunchMode === 'boolean') st.config.featureFlags.freeLaunchMode = cfg.freeLaunchMode;
+          if (typeof cfg.swipeMode === 'boolean') st.config.featureFlags.swipeMode = cfg.swipeMode;
+          if (typeof cfg.coupleMatch === 'boolean') st.config.featureFlags.coupleMatch = cfg.coupleMatch;
+          if (typeof cfg.ownerPortal === 'boolean') st.config.featureFlags.ownerPortal = cfg.ownerPortal;
+          if (Number.isFinite(cfg.antiRepeatDaysDefault)) st.config.antiRepeatDaysDefault = cfg.antiRepeatDaysDefault;
+          if (Number.isFinite(cfg.vipMonthlyPrice)) {
+            st.config.vipPlans[0].price = cfg.vipMonthlyPrice;
+            st.config.ownerPlans[0].price = cfg.vipMonthlyPrice;
+          }
+          if (Array.isArray(cfg.customFoodTypes)) {
+            st.customFoodTypes = mergeCustomFoodTypes(st.customFoodTypes, remoteTypes, { preferIncoming: true });
+          }
+          if (typeof cfg.contactZaloUrl === 'string') {
+            st.config.contact = { ...(st.config.contact || {}), zaloUrl: cfg.contactZaloUrl };
+          }
+        });
+        refreshChrome();
+        if (!shouldSkipLiveRerender()) renderActiveView();
+      } else {
+        ui.lastRemoteCustomFoodTypes = [];
+      }
+      maybeAutoSyncCustomFoodTypes();
     });
   } catch (err) {
     console.warn('Config sync skipped:', err);
@@ -3924,7 +4142,7 @@ function init() {
   try {
     unsubPlaces = subscribeApprovedPlaces(
       (list) => applyCloudPlaces(list),
-      () => { ui.cloudPlacesLoaded = true; renderActiveView(); }
+      () => { ui.cloudPlacesLoaded = true; if (!shouldSkipLiveRerender()) renderActiveView(); }
     );
   } catch {
     ui.cloudPlacesLoaded = true;
@@ -3951,10 +4169,11 @@ function init() {
         });
 
         if (isAdmin) {
+          maybeAutoSyncCustomFoodTypes();
           unsubPlaces?.();
           unsubPlaces = subscribeAllPlacesForAdmin(
             (list) => applyCloudPlaces(list),
-            () => { ui.cloudPlacesLoaded = true; renderActiveView(); }
+            () => { ui.cloudPlacesLoaded = true; if (!shouldSkipLiveRerender()) renderActiveView(); }
           );
           unsubScoped.push(
             subscribeAllUsersForAdmin((list) => {

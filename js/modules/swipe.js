@@ -1,5 +1,5 @@
-import { getDeliveryModeMeta, normalizeDeliveryMode } from '../config.js?v=20261229c';
-import { formatOpenDaysShort, formatOpenHours, isPlaceOpenNow } from './picker.js?v=20261229c';
+import { getDeliveryModeMeta, normalizeDeliveryMode } from '../config.js?v=20261230a';
+import { formatOpenDaysShort, formatOpenHours, isPlaceOpenNow } from './picker.js?v=20261230a';
 
 function escapeHtml(str = '') {
   return String(str)

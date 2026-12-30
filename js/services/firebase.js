@@ -812,17 +812,60 @@ function sanitizeZaloUrl(raw) {
   return /^https:\/\/zalo\.me\/[A-Za-z0-9._-]{3,80}$/.test(s) ? s : '';
 }
 
+function sanitizeCloudCustomFoodTypes(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seenIds = new Set();
+  const seenKeys = new Set();
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object' || raw.isInferred) continue;
+    const id = String(raw.id || '').trim().slice(0, 80);
+    const label = String(raw.label || '').trim().slice(0, 60);
+    const venueType = raw.venueType === 'drink' ? 'drink' : 'food';
+    if (!id || !label) continue;
+    const key = `${venueType}:${label.toLowerCase()}`;
+    if (seenIds.has(id) || seenKeys.has(key)) continue;
+    seenIds.add(id);
+    seenKeys.add(key);
+    out.push({ id, label, venueType, isCustom: true });
+    if (out.length >= 60) break;
+  }
+  return out;
+}
+
 /* ==================== APP CONFIG ==================== */
 export function subscribeAppConfig(onUpdate) {
   return onSnapshot(
     doc(db, 'config', 'app'),
     (snap) => {
-      if (snap.exists()) onUpdate(snap.data() || {});
+      if (snap.exists()) onUpdate(snap.data() || {}, { exists: true });
+      else onUpdate(null, { exists: false });
     },
     () => {
-      // Dùng cấu hình mặc định nếu chưa có doc config/app
+      // Dùng cấu hình mặc định nếu chưa có doc config/app hoặc mất mạng
     }
   );
+}
+
+export async function saveCloudCustomFoodTypes(customFoodTypes, { initFreeLaunchMode } = {}) {
+  const user = auth.currentUser;
+  if (!user || !isFirebaseAdminUser(user)) {
+    throw new Error('Chỉ Admin mới có quyền đồng bộ danh sách loại món.');
+  }
+  const cleanList = sanitizeCloudCustomFoodTypes(customFoodTypes);
+  const payload = {
+    customFoodTypes: cleanList,
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof initFreeLaunchMode === 'boolean') {
+    payload.freeLaunchMode = initFreeLaunchMode;
+  }
+  try {
+    await setDoc(doc(db, 'config', 'app'), payload, { merge: true });
+    return cleanList;
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.WRITE, 'config/app');
+  }
 }
 
 export async function saveCloudAppConfig(cfg) {
@@ -837,7 +880,7 @@ export async function saveCloudAppConfig(cfg) {
     swipeMode: Boolean(cfg.swipeMode),
     coupleMatch: Boolean(cfg.coupleMatch),
     ownerPortal: Boolean(cfg.ownerPortal),
-    customFoodTypes: Array.isArray(cfg.customFoodTypes) ? cfg.customFoodTypes.slice(0, 60) : [],
+    customFoodTypes: sanitizeCloudCustomFoodTypes(cfg.customFoodTypes),
     updatedAt: serverTimestamp(),
   };
   if ('contactZaloUrl' in cfg) {
